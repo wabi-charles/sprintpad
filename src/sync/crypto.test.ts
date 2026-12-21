@@ -40,7 +40,10 @@ describe("encrypting a pad", () => {
     const salt = randomSalt();
     const key = await keyFor("pw", salt);
     const payload = await encryptPad(key, salt, DOC);
-    const flipped = { ...payload, ct: `A${payload.ct.slice(1)}` };
+    // Always a different first character: replacing it with a fixed "A" left
+    // the payload untouched whenever it already began with one, 1 run in 64.
+    const first = payload.ct[0] === "A" ? "B" : "A";
+    const flipped = { ...payload, ct: `${first}${payload.ct.slice(1)}` };
     await expect(decryptPad(key, flipped)).rejects.toBeInstanceOf(WrongPassword);
   });
 
