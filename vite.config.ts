@@ -21,7 +21,9 @@ export default defineConfig({
       // on. autoUpdate so a deploy is picked up on the next load rather than
       // stranding anyone on a cached build.
       registerType: "autoUpdate",
-      includeAssets: ["apple-touch-icon.png"],
+      // globPatterns below already picks up every icon; letting the plugin add
+      // them again only lists each one twice in the precache.
+      includeManifestIcons: false,
       manifest: {
         name: "Sprintpad",
         short_name: "Sprintpad",
