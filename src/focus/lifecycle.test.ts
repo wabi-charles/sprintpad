@@ -155,6 +155,16 @@ describe("finishing", () => {
     expect(many.controller.session).not.toBeNull();
   });
 
+  it("ends on Done when the task was already ticked off before starting", () => {
+    h.deps.completeAt([0]);
+    h.controller.startAtCursor();
+    expect(h.controller.session).not.toBeNull();
+
+    h.controller.complete();
+    expect(h.controller.session).toBeNull();
+    expect(h.controller.view().kind).toBe("finished");
+  });
+
   it("shows what it cost, then returns to idle", () => {
     h.controller.startAtCursor();
     h.advance(1020);

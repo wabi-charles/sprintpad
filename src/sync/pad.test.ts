@@ -395,3 +395,76 @@ describe("settling a real disagreement", () => {
     expect(desk.sync.status).toMatchObject({ kind: "synced" });
   });
 });
+
+describe("a sync that half finished", () => {
+  const PASSWORD = "correct horse battery staple";
+  const count = (doc: string, line: string) => doc.split("\n").filter((l) => l === line).length;
+
+  /** The next PUT reaches the server, but its answer never comes back. */
+  function loseNextPutResponse() {
+    const real = server.handler.getMockImplementation()!;
+    let lost = false;
+    server.handler.mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (init?.method === "PUT" && !lost) {
+        lost = true;
+        throw new TypeError("Failed to fetch");
+      }
+      return response;
+    });
+  }
+
+  /** The next PUT never reaches the server at all. */
+  function failNextPut() {
+    const real = server.handler.getMockImplementation()!;
+    let failed = false;
+    server.handler.mockImplementation(async (input, init) => {
+      if (init?.method === "PUT" && !failed) {
+        failed = true;
+        throw new TypeError("Failed to fetch");
+      }
+      return real(input, init);
+    });
+  }
+
+  it("does not repeat a line when the server kept a write whose answer was lost", async () => {
+    const desk = harness("# TODAY\nShip it");
+    await desk.sync.unlockWith(PASSWORD);
+
+    desk.setDoc("# TODAY\nShip it\nBuy milk");
+    loseNextPutResponse();
+    await desk.sync.sync();
+    expect(desk.sync.status).toMatchObject({ kind: "error" });
+
+    await desk.sync.sync();
+    expect(desk.sync.status).toMatchObject({ kind: "synced" });
+    expect(count(desk.doc, "Buy milk")).toBe(1);
+    expect(desk.applied).toEqual([]);
+  });
+
+  it("does not repeat the other device's lines when a merge failed to upload", async () => {
+    const base = "# TODAY\nShip it\nCall the bank";
+    const phone = harness(base);
+    await phone.sync.unlockWith(PASSWORD);
+    const desk = harness(base);
+    await desk.sync.unlockWith(PASSWORD);
+
+    phone.setDoc(`${base}\nFrom the phone`);
+    await phone.sync.sync();
+
+    desk.setDoc(`${base}\nFrom the desk`);
+    failNextPut();
+    await desk.sync.sync();
+    expect(desk.sync.status).toMatchObject({ kind: "error" });
+    // The merge was applied here before the upload failed.
+    expect(desk.doc).toContain("From the phone");
+
+    await desk.sync.sync();
+    expect(desk.sync.status).toMatchObject({ kind: "synced" });
+    expect(count(desk.doc, "From the phone")).toBe(1);
+    expect(count(desk.doc, "From the desk")).toBe(1);
+
+    await phone.sync.sync({ quiet: true });
+    expect(phone.doc).toBe(desk.doc);
+  });
+});

@@ -56,18 +56,29 @@ export function beginSession({
   };
 }
 
+/*
+ * A paused break stays a break: only its timer stops. Turning it into the
+ * "paused" phase would make Resume start focus time, music and all, in the
+ * middle of what was meant to be rest.
+ */
 export function pauseSession(session: FocusSession, now: number): FocusSession {
-  if (session.phase !== "running" && session.phase !== "break") return session;
+  if (session.phase === "break") return { ...session, timer: pauseTimer(session.timer, now) };
+  if (session.phase !== "running") return session;
   return { ...session, phase: "paused", timer: pauseTimer(session.timer, now) };
 }
 
 export function resumeSession(session: FocusSession, now: number): FocusSession {
+  if (session.phase === "break") return { ...session, timer: resumeTimer(session.timer, now) };
   if (session.phase !== "paused") return session;
   return { ...session, phase: "running", timer: resumeTimer(session.timer, now) };
 }
 
+export function isPaused(session: FocusSession): boolean {
+  return session.phase === "paused" || (session.phase === "break" && !session.timer.running);
+}
+
 export function togglePause(session: FocusSession, now: number): FocusSession {
-  return session.phase === "paused" ? resumeSession(session, now) : pauseSession(session, now);
+  return isPaused(session) ? resumeSession(session, now) : pauseSession(session, now);
 }
 
 /** Moves a running focus segment to `expired` once its timer is up (§12). */

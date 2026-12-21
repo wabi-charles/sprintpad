@@ -1270,6 +1270,11 @@ body.sp-dragging-rows * {
   font-size: 12px;
 }
 
+/* `display: block` above would otherwise beat the user agent's [hidden] rule. */
+.sp-pads__note[hidden] {
+  display: none;
+}
+
 .sp-pads__actions {
   display: flex;
   flex-wrap: wrap;

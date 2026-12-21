@@ -36,6 +36,15 @@ function same(a: readonly string[], b: readonly string[]): boolean {
 
 const isInsertion = (change: Change): boolean => change.start === change.end;
 
+/** Whether `inner` appears in `outer` as one unbroken run of lines. */
+function containsRun(outer: readonly string[], inner: readonly string[]): boolean {
+  if (inner.length === 0 || inner.length > outer.length) return false;
+  for (let i = 0; i + inner.length <= outer.length; i++) {
+    if (inner.every((line, j) => line === outer[i + j])) return true;
+  }
+  return false;
+}
+
 /** What one device did to the ancestor, in the ancestor's line numbers. */
 function changesFrom(base: readonly string[], side: readonly string[]): Change[] {
   const kept = survivingLines(base, side);
@@ -115,8 +124,15 @@ export function mergeDocs(base: string, mine: string, theirs: string): MergeResu
       // Both added something where there was nothing. Keeping both loses no
       // work, and two new tasks in one gap is not a disagreement worth asking
       // a person about.
+      //
+      // Unless one side's lines are already in the other's. That is what a
+      // retry looks like: a write that landed but whose answer was lost, or a
+      // merge applied here whose upload failed, leaves the other device's
+      // lines on both sides. Keeping both would add them a second time.
       if (isInsertion(a) && isInsertion(b)) {
-        out.push(...a.replacement, ...b.replacement);
+        if (containsRun(a.replacement, b.replacement)) out.push(...a.replacement);
+        else if (containsRun(b.replacement, a.replacement)) out.push(...b.replacement);
+        else out.push(...a.replacement, ...b.replacement);
         oi++;
         yi++;
         continue;

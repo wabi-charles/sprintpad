@@ -54,6 +54,11 @@ describe("padIdFromPath", () => {
     expect(padIdFromPath("")).toBeNull();
   });
 
+  it("treats a path that cannot be decoded as no pad, rather than throwing", () => {
+    expect(padIdFromPath("/100%")).toBeNull();
+    expect(padIdFromPath("/%E0%A4%A")).toBeNull();
+  });
+
   it("ignores paths the app serves rather than treating them as pads", () => {
     expect(padIdFromPath("/sw.js")).toBeNull();
     expect(padIdFromPath("/assets")).toBeNull();

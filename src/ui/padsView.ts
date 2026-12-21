@@ -40,6 +40,8 @@ export function createPadsView(parent: HTMLElement, hooks: PadsViewHooks) {
   let releaseTrap: (() => void) | null = null;
   /** The pad whose deletion is one more click away. */
   let confirming: string | null = null;
+  /** The open pad's sync note, the one thing a status change needs to touch. */
+  let currentNote: HTMLElement | null = null;
 
   function close(): void {
     overlay.hidden = true;
@@ -107,8 +109,20 @@ export function createPadsView(parent: HTMLElement, hooks: PadsViewHooks) {
     return el;
   }
 
+  /** The row's note line, made (empty and hidden) if the row had none yet. */
+  function noteIn(rowEl: HTMLElement): HTMLElement {
+    const existing = rowEl.querySelector<HTMLElement>(".sp-pads__note");
+    if (existing) return existing;
+    const meta = document.createElement("span");
+    meta.className = "sp-pads__note";
+    meta.hidden = true;
+    rowEl.querySelector(".sp-pads__label")?.append(meta);
+    return meta;
+  }
+
   function paint(): void {
     box.replaceChildren();
+    currentNote = null;
 
     const heading = document.createElement("h2");
     heading.className = "sp-pads__title";
@@ -163,7 +177,9 @@ export function createPadsView(parent: HTMLElement, hooks: PadsViewHooks) {
         );
       }
 
-      box.append(row(padId, isHere ? statusFor(padId) : "syncs across devices", controls, isHere));
+      const el = row(padId, isHere ? statusFor(padId) : "syncs across devices", controls, isHere);
+      if (isHere) currentNote = noteIn(el);
+      box.append(el);
     }
 
     // Failures from the list's own buttons, reported under the list itself.
@@ -335,8 +351,17 @@ export function createPadsView(parent: HTMLElement, hooks: PadsViewHooks) {
       if (hooks.takeFocus !== false) box.querySelector("input")?.focus();
     },
 
+    /*
+     * Sync reports a status on every poll, every 20 seconds on an open pad.
+     * Repainting the panel for that would wipe a name and password half typed
+     * into "Add a pad", so only the open pad's note is brought up to date.
+     */
     refresh(): void {
-      if (!overlay.hidden) paint();
+      const here = hooks.sync.padId;
+      if (overlay.hidden || currentNote === null || here === null) return;
+      const text = statusFor(here);
+      currentNote.textContent = text;
+      currentNote.hidden = text === "";
     },
 
     close,

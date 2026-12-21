@@ -18,11 +18,18 @@
       GoatCounter. No cookies, and nothing from the document is sent. Pad names
       live in the path (/happy), so the path is flattened to "/" before it is
       counted — a pad name is half of what opens it and has no business in an
-      analytics dashboard. Localhost and private networks are ignored by
-      count.js, so development is not counted.
+      analytics dashboard. count.js also sends the page title and the referrer
+      by default: the title carries the running task ("42:10 — Pay taxes"), so
+      it is fixed, and a referrer from this site is a previous pad's path, so
+      only referrers from elsewhere are kept. Localhost and private networks are
+      ignored by count.js, so development is not counted.
     -->
     <script>
-      window.goatcounter = { path: () => "/" };
+      window.goatcounter = {
+        path: () => "/",
+        title: "Sprintpad",
+        referrer: (r) => (r.startsWith(location.origin + "/") ? null : r),
+      };
     </script>
     <script
       data-goatcounter="https://sprintpad.goatcounter.com/count"

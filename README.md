@@ -268,6 +268,8 @@ either. A deploy is picked up on the next load rather than stranding you on a
 cached build.
 
 The deployed site loads [GoatCounter](https://www.goatcounter.com) for pageview
-counts — no cookies, and nothing from your document leaves the browser: the app
-is a single page, so the only path it can record is `/`. `count.js` ignores
-localhost and private networks, so development is never counted.
+counts — no cookies, and nothing from your document leaves the browser: the
+path it records is always `/`, the title always "Sprintpad" (the tab title
+carries the running task), and a referrer is only kept when it comes from
+another site. `count.js` ignores localhost and private networks, so development
+is never counted.

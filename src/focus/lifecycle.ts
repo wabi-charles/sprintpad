@@ -129,11 +129,16 @@ export function createSessionController(deps: LifecycleDeps) {
       end(false);
     },
 
-    /** §13: tick the tasks off; the document change is what ends the session. */
+    /**
+     * §13: tick the tasks off; the document change is what ends the session.
+     * When nothing is left to tick -- the task is gone, or it was already done
+     * when the session began on it -- there is no change to wait for, so the
+     * session ends here.
+     */
     complete(): void {
       if (!session) return;
-      const located = deps.locate(session.tasks);
-      if (located.length > 0) deps.completeAt(located.map((task) => task.from));
+      const open = deps.locate(session.tasks).filter((task) => !task.completed);
+      if (open.length > 0) deps.completeAt(open.map((task) => task.from));
       else end(true);
     },
 

@@ -85,6 +85,42 @@ describe("edits that agree", () => {
     const theirs = BASE.replace("Read the paper", "[x] Read the paper");
     expect(clean(BASE, BASE, theirs)).toBe(theirs);
   });
+
+  it("takes one copy when both devices added the same lines in the same place", () => {
+    const both = `${BASE}\nBuy milk`;
+    expect(clean(BASE, both, both)).toBe(both);
+  });
+});
+
+describe("a retry after a sync that half finished", () => {
+  const count = (doc: string, line: string) => doc.split("\n").filter((l) => l === line).length;
+
+  it("does not add the other device's lines again when they are already here", () => {
+    // A merge was applied here, then its upload failed: this side now holds
+    // the phone's line as well as its own, at the same spot.
+    const theirs = `${BASE}\nFrom the phone`;
+    const mine = `${BASE}\nFrom the desk\nFrom the phone`;
+
+    const merged = clean(BASE, mine, theirs);
+    expect(count(merged, "From the phone")).toBe(1);
+    expect(count(merged, "From the desk")).toBe(1);
+  });
+
+  it("does the same for lines added in the middle of the list", () => {
+    const theirs = BASE.replace("# BACKLOG", "From the phone\n# BACKLOG");
+    const mine = BASE.replace("# BACKLOG", "From the phone\n# BACKLOG").replace(
+      "Ship the thing",
+      "[x] Ship the thing",
+    );
+
+    const merged = clean(BASE, mine, theirs);
+    expect(merged).toBe(mine);
+  });
+
+  it("still keeps two different tasks added in the same gap", () => {
+    const merged = clean(BASE, `${BASE}\nOne`, `${BASE}\nTwo`);
+    expect(merged.endsWith("One\nTwo")).toBe(true);
+  });
 });
 
 describe("edits that genuinely collide", () => {

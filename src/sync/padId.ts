@@ -57,7 +57,15 @@ export function normalizePadId(raw: string): string {
  * the site is always the local browser pad.
  */
 export function padIdFromPath(pathname: string): string | null {
-  const id = normalizePadId(decodeURIComponent(pathname.replace(/^\/+|\/+$/g, "")));
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname.replace(/^\/+|\/+$/g, ""));
+  } catch {
+    // A stray "%" (sprintpad.app/100%) is no pad name, and must not stop the
+    // app from starting: it opens the local list like any other non-pad path.
+    return null;
+  }
+  const id = normalizePadId(decoded);
   if (id === "" || id.includes("/")) return null;
   return padIdProblem(id) === null ? id : null;
 }

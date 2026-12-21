@@ -106,6 +106,22 @@ describe("breaks", () => {
     expect(back.bankedSec).toBe(60);
     expect(totalFocusedSec(back, sec(720))).toBe(120);
   });
+
+  it("stays a break through pause and resume, and holds the break clock", () => {
+    const resting = beginBreak(expireIfDue(start(60), sec(60)), 600, sec(60));
+    const held = togglePause(resting, sec(160));
+    expect(held.phase).toBe("break");
+    expect(held.timer.running).toBe(false);
+    // Paused at 100s into a 600s break; an hour later it is still not over.
+    expect(isBreakOver(held, sec(3760))).toBe(false);
+
+    const back = togglePause(held, sec(3760));
+    expect(back.phase).toBe("break");
+    expect(back.timer.running).toBe(true);
+    expect(totalFocusedSec(back, sec(3800))).toBe(60);
+    expect(isBreakOver(back, sec(4259))).toBe(false);
+    expect(isBreakOver(back, sec(4260))).toBe(true);
+  });
 });
 
 describe("fromPersisted", () => {

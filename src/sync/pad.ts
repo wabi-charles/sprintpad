@@ -77,6 +77,18 @@ export function createPadSync(hooks: PadSyncHooks) {
       // Both devices changed the pad, which is not the same as disagreeing.
       // The ancestor is on hand, so try to work it out before asking.
       const theirDoc = stored ? await decryptPad(derived.encryption, stored.payload) : "";
+
+      // The server already holds exactly this document: most likely this
+      // device's own last write, which landed but whose answer never came
+      // back. There is nothing to merge, only a stamp to catch up on.
+      if (stored && theirDoc === localDoc) {
+        standoff = null;
+        credentials = { ...credentials, lastSynced: { doc: theirDoc, updatedAt: stored.updatedAt } };
+        hooks.store.saveCredentials(credentials);
+        setStatus({ kind: "synced", at: stored.updatedAt });
+        return;
+      }
+
       const merged = mergeDocs(credentials.lastSynced!.doc, localDoc, theirDoc);
 
       if (merged.kind === "conflict") {
