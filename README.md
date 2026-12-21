@@ -72,10 +72,11 @@ your list out, select it and copy — it is plain text.
 | Take a break | `⇧⌘B` |
 | End session | `⇧⌘.` |
 
-The command palette (`⌘K`, `Esc` to close) holds the five things with no other
+The command palette (`⌘K`, `Esc` to close) holds the things with no other
 route, ordered by how often you reach for them: timer settings, clear completed
-tasks, dark mode, turn into header, restore an earlier version. Anything you can already reach with a key —
-or with a button on screen during a session — deliberately stays out of it.
+tasks, dark mode, turn into header, restore an earlier version, and switch to
+the mobile layout. Anything you can already reach with a key — or with a button
+on screen during a session — deliberately stays out of it.
 
 `⌘/` (or the button in the top bar) lists every shortcut.
 
@@ -115,7 +116,17 @@ task early ends the session and tells you what it cost:
 
 Pushing to `main` builds and publishes to GitHub Pages via
 `.github/workflows/deploy.yml`. The workflow runs the tests first, so a failing
-suite blocks the deploy.
+suite blocks the deploy. Pushing needs write access to
+`wabi-charles/sprintpad` from whichever GitHub account your SSH key belongs to.
+
+To check a deploy landed, compare the script tag in `curl -s https://sprintpad.app`
+with `dist/index.html` from a local `npm run build` of the same commit: the
+hashed file names match when the build is the same. In a browser, reload twice
+(the first load is served by the old service worker).
+
+The sync Worker is deployed separately and by hand, since it rarely changes:
+`npm run deploy:worker` (runs `wrangler deploy` in `worker/`; the first run
+opens a browser to log in to the Cloudflare account that owns the KV namespace).
 
 The custom domain lives in `public/CNAME`, which Vite copies into `dist/`.
 Changing the domain means changing that file — the Pages setting alone is not
@@ -146,10 +157,31 @@ ticked once available.
 
 ## Development
 
+Node 24 (`.nvmrc`; CI uses the same file).
+
 ```bash
-npm test        # unit tests
-npm run build   # typecheck + production build
+npm run dev           # app at localhost:5183, hot reload, no service worker
+npm test              # unit tests
+npm run build         # typecheck + production build into dist/
+npm run preview       # serve dist/ as production does, service worker included
 ```
+
+`npm run preview` is the only way to see the offline cache and the
+update-on-next-load behaviour locally; `npm run dev` never registers the
+service worker.
+
+**Sync without touching real pads.** `npm run dev` talks to the production
+Worker, so a pad you create or edit from it is a real pad. For sync work, run
+the Worker locally instead — it keeps its KV in `worker/.wrangler/`, needs no
+Cloudflare login, and is gone when you delete that folder:
+
+```bash
+npm run dev:worker    # the Worker at localhost:8787, with a local KV
+npm run dev:local     # the app at localhost:5183, syncing to it
+```
+
+To point a build somewhere else entirely, set `VITE_SYNC_ENDPOINT`, either
+inline or in an untracked `.env.local`.
 
 Most suites are pure logic in `node`; the ones that need a DOM opt in with a
 `@vitest-environment jsdom` docblock. `src/sync/pad.test.ts` runs the sync
@@ -171,9 +203,9 @@ you work, keeping the last dozen states, and `⌘K → Restore an earlier versio
 brings one back. Restoring is itself an edit: it is undoable, and the text it
 replaced becomes a version of its own.
 
-**Sync across devices (advanced, off by default).** `⌘K → Sync across devices`
-turns on an opt-in mode that keeps one pad in step across browsers. Until you
-turn it on, nothing leaves the machine.
+**Sync across devices (advanced, off by default).** Adding a pad — from the
+list name in the top bar — turns on an opt-in mode that keeps that pad in step
+across browsers. Until you add one, nothing leaves the machine.
 
 **A pad is a URL.** Name one `happy` and it lives at `sprintpad.app/happy`,
 which opens the same list on any device given the password. The root is never a
@@ -185,8 +217,8 @@ in this browser, or the pad's name — with a dot for whether it is keeping up:
 hollow for local, green synced, amber wanting attention, pulsing while it
 works. Click it to manage pads.
 
-`⌘K → Pads` lists the pads this device knows, shows which is open, and is where
-you add and remove them.
+That opens **Pads**, which lists the pads this device knows, shows which is
+open, and is where you add and remove them.
 
 Adding one is a name and a password. If the pad exists you join it; if it does
 not, it is made as a **copy of the list you are looking at** — the local list

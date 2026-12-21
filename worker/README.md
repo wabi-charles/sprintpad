@@ -13,9 +13,13 @@ npx wrangler kv namespace create PADS   # prints an id
 npx wrangler deploy                     # prints your workers.dev URL
 ```
 
-Then in Sprintpad: `⌘K → Sync across devices`, paste the URL as **Server**,
-leave **Pad name** blank to create a pad, and choose a password. On your other
-devices, enter the same server, the pad name shown, and the same password.
+The app has no server setting: the endpoint is baked in at build time. Build
+Sprintpad with `VITE_SYNC_ENDPOINT=<your workers.dev URL> npm run build` and
+host `dist/` wherever you like.
+
+For development, `npm run dev:worker` from the repo root runs this Worker at
+`localhost:8787` with a local KV (no Cloudflare account needed), and
+`npm run dev:local` runs the app against it.
 
 ## Or from the dashboard
 
