@@ -17,7 +17,6 @@ export interface PadsViewHooks {
   sync: PadSync;
   /** The document as it stands, which seeds a newly created pad. */
   getDoc(): string;
-  onChange(): void;
   /** False where a keyboard would have to be summoned to use it. */
   takeFocus?: boolean;
 }

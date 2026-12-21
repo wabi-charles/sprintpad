@@ -257,15 +257,14 @@ If two devices edit the same pad apart, you are asked which to keep rather than
 one silently winning — and the other side is still in `Restore an earlier
 version`, because joining or pulling a pad snapshots what was here first.
 
-The server is `worker/` — a Cloudflare Worker of about sixty lines over a KV
+The server is `worker/` — a Cloudflare Worker of about a hundred lines over a KV
 namespace. See `worker/README.md` to deploy your own.
 
 **Offline.** The app installs as a PWA and its files are cached, so it opens
 without a network. One consequence worth knowing: a page load is served from
 cache, so a new deploy appears on the *next* load rather than the one where it
-was fetched. Reload twice if you are checking whether something shipped. Your list never needed a server; now the page doesn't
-either. A deploy is picked up on the next load rather than stranding you on a
-cached build.
+was fetched. Reload twice if you are checking whether something shipped. Your
+list never needed a server; now the page doesn't either.
 
 The deployed site loads [GoatCounter](https://www.goatcounter.com) for pageview
 counts — no cookies, and nothing from your document leaves the browser: the

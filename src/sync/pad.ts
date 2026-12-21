@@ -206,14 +206,6 @@ export function createPadSync(hooks: PadSyncHooks) {
       }
     },
 
-    /** Forget this pad's password on this device. */
-    forget(): void {
-      credentials = null;
-      keys = null;
-      hooks.store.saveCredentials(null);
-      setStatus({ kind: "locked" });
-    },
-
     /**
      * Settle a conflict a merge could not.
      *

@@ -168,20 +168,6 @@ describe("when the network is down", () => {
   });
 });
 
-describe("turning sync off", () => {
-  it("forgets the pad and stops syncing", async () => {
-    const { sync, store } = harness("one");
-    await sync.unlockWith("pw");
-    sync.forget();
-
-    expect(sync.isUnlocked).toBe(false);
-    expect(store.loadCredentials()).toBeNull();
-    const calls = server.handler.mock.calls.length;
-    await sync.sync();
-    expect(server.handler.mock.calls.length).toBe(calls);
-  });
-});
-
 describe("a connection that fails", () => {
   it("leaves the browser local, with nothing stored", async () => {
     const first = harness("# TODAY\nSecret");

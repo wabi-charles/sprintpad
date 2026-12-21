@@ -221,7 +221,6 @@ export function startMobile(): void {
     backend: core.backend,
     sync: core.sync,
     getDoc: () => core.surface.getDoc(),
-    onChange: () => core.flush(),
     takeFocus: false,
   });
 

@@ -243,12 +243,9 @@ export function createCore(
   return {
     padId,
     backend,
-    store,
     surface,
     sessions,
     sync,
-    notifier,
-    chime,
     music,
     restoreVersion,
 

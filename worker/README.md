@@ -36,6 +36,8 @@ orders of magnitude more than this needs.
 
 ## What it stores
 
-`{ payload: { v, salt, iv, ct }, updatedAt }` — `ct` is AES-GCM ciphertext.
-Writes take an optimistic `?prev=<updatedAt>`; a mismatch returns 409 so one
+`{ payload: { v, salt, iv, ct }, updatedAt, auth }` — `ct` is AES-GCM
+ciphertext, and `auth` is the write token, derived from the password apart from
+the encryption key. It is compared on every write and delete and never sent
+back. Writes take an optimistic `?prev=<updatedAt>`; a mismatch returns 409 so one
 device cannot silently clobber another.

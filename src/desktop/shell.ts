@@ -144,7 +144,6 @@ export function startDesktop(): void {
     backend: core.backend,
     sync: core.sync,
     getDoc: () => editor.getDoc(),
-    onChange: () => core.flush(),
   });
   const palette = createPalette(app, buildCommands);
 
