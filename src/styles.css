@@ -222,7 +222,7 @@ body {
      without moving the glyph or disturbing the text. Its height matches the
      row exactly -- any taller and neighbouring checkboxes would overlap, so a
      tap near a boundary could tick the wrong task. */
-  .sp-check::after {
+  .sp-check__glyph::after {
     content: "";
     position: absolute;
     top: 50%;
@@ -232,7 +232,7 @@ body {
     transform: translate(-50%, -50%);
   }
 
-  .sp-check {
+  .sp-check__glyph {
     position: relative;
   }
 
@@ -654,14 +654,24 @@ body.sp-dragging-rows * {
  * CheckboxWidget: any real advance here is caught by the selection rect of
  * the line above.
  */
+/*
+ * Zero width, at the exact start of the text, so the caret there is drawn
+ * beside the first letter; the glyph hangs out to the left into the padding.
+ * See CheckboxWidget in src/doc/decorations.ts.
+ */
 .sp-check {
+  display: inline-block;
+  width: 0;
+  color: var(--sp-fg-faint);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sp-check__glyph {
   display: inline-block;
   width: 18px;
   margin-left: -18px;
   text-align: center;
-  color: var(--sp-fg-faint);
-  cursor: pointer;
-  user-select: none;
 }
 
 .sp-check:hover,

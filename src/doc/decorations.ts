@@ -28,18 +28,28 @@ class CheckboxWidget extends WidgetType {
   }
 
   /**
-   * Styled to a net inline advance of zero (see `.sp-check`), so the box is
-   * painted in the line's left padding without occupying a column. CodeMirror
-   * measures a selection ending at a line start from the *right* of that
-   * position (`rectanglesForRange`), so a widget with real width there gets
-   * painted as selected whenever the line above it is -- the next task's
-   * checkbox lighting up for no visible reason.
+   * The widget itself is zero width and sits exactly where the text starts;
+   * only the glyph inside it hangs out into the line's left padding (see
+   * `.sp-check`). Both halves of that matter:
+   *
+   * - CodeMirror measures a selection ending at a line start from the *right*
+   *   of that position (`rectanglesForRange`), so a widget with real width
+   *   there gets painted as selected whenever the line above it is -- the
+   *   next task's checkbox lighting up for no visible reason.
+   * - CodeMirror draws the caret from the widget's own edges. When the box
+   *   itself was pulled left with a negative margin, the caret at the start
+   *   of a task was drawn in front of the checkbox, and the next position
+   *   was after the first letter: there was no visible way to put the caret
+   *   at the start of the text.
    */
   toDOM(): HTMLElement {
     const box = document.createElement("span");
     box.className = `sp-check${this.completed ? " sp-check--on" : ""}`;
-    box.textContent = this.completed ? "☑" : "☐";
     box.setAttribute("aria-hidden", "true");
+    const glyph = document.createElement("span");
+    glyph.className = "sp-check__glyph";
+    glyph.textContent = this.completed ? "☑" : "☐";
+    box.append(glyph);
     return box;
   }
 
