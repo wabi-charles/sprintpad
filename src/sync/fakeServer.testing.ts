@@ -23,7 +23,9 @@ export function fakeServer() {
   let clock = 1_000;
 
   const handler = vi.fn(async (input: string | URL, init?: RequestInit) => {
-    const url = new URL(String(input));
+    // The app fetches a relative /pad/<id> from its own origin; a browser
+    // resolves that against the page, so give it a page to resolve against.
+    const url = new URL(String(input), "https://sprintpad.test");
     const key = url.pathname.replace("/pad/", "");
     const method = init?.method ?? "GET";
     const json = (body: unknown, status = 200) =>

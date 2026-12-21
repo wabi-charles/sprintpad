@@ -114,9 +114,12 @@ task early ends the session and tells you what it cost:
 
 ## Deploying
 
-Pushing to `main` builds and publishes to GitHub Pages via
-`.github/workflows/deploy.yml`. The workflow runs the tests first, so a failing
-suite blocks the deploy. Pushing needs write access to
+sprintpad.app is one Cloudflare Worker, configured in `wrangler.toml`: it serves
+the built app from `dist/` and answers the sync API at `/pad/<id>` on the same
+origin. Cloudflare's Git integration (Workers Builds) deploys it on every push
+to `main`. Its build command is `npm test && npm run build`, so a failing suite
+blocks the deploy; the logs are in the Cloudflare dashboard under **Workers &
+Pages → sprintpad → Deployments**. Pushing needs write access to
 `wabi-charles/sprintpad` from whichever GitHub account your SSH key belongs to.
 
 To check a deploy landed, compare the script tag in `curl -s https://sprintpad.app`
@@ -124,56 +127,47 @@ with `dist/index.html` from a local `npm run build` of the same commit: the
 hashed file names match when the build is the same. In a browser, reload twice
 (the first load is served by the old service worker).
 
-The sync Worker is deployed separately and by hand, since it rarely changes:
-`npm run deploy:worker` (runs `wrangler deploy` in `worker/`; the first run
-opens a browser to log in to the Cloudflare account that owns the KV namespace).
+`npm run deploy` builds and deploys from your machine instead, for when the Git
+integration is down; the first run opens a browser to log in to the Cloudflare
+account that owns the KV namespace.
 
-The custom domain lives in `public/CNAME`, which Vite copies into `dist/`.
-Changing the domain means changing that file — the Pages setting alone is not
-enough, since each deploy overwrites it.
+Builds from before the move to one Worker sync to the old standalone Worker,
+`sprintpad-sync` at `sprintpad-sync.charles-564.workers.dev`, until they load
+the new version. It is bound to the same KV namespace, so both see the same
+pads; delete it once nothing calls it any more.
 
 ### DNS for sprintpad.app
 
-Managed at Porkbun. Delete the parking records first (the `207.207.210.x` A
-records and the `www` record pointing at `pixie.porkbun.com`), then add:
-
-| Type | Host | Value |
-| --- | --- | --- |
-| A | `@` | `185.199.108.153` |
-| A | `@` | `185.199.109.153` |
-| A | `@` | `185.199.110.153` |
-| A | `@` | `185.199.111.153` |
-| AAAA | `@` | `2606:50c0:8000::153` |
-| AAAA | `@` | `2606:50c0:8001::153` |
-| AAAA | `@` | `2606:50c0:8002::153` |
-| AAAA | `@` | `2606:50c0:8003::153` |
-| CNAME | `www` | `wabi-charles.github.io.` |
+Registered at Porkbun, with its nameservers pointed at Cloudflare, which serves
+the DNS. The apex record belongs to the Worker's custom domain (**Workers &
+Pages → sprintpad → Settings → Domains & Routes**): Cloudflare creates it and
+keeps its certificate current, so there is nothing to maintain by hand. `www`
+is a proxied record that a redirect rule (**Rules → Redirect Rules**) sends to
+the apex.
 
 `.app` is on the HSTS preload list, so HTTPS is not optional — browsers refuse
-the site outright without a valid certificate, rather than warning. GitHub
-issues one automatically once DNS resolves, which can take up to 24 hours.
-**Enforce HTTPS** in Settings → Pages stays greyed out until then; it must be
-ticked once available.
+the site outright without a valid certificate, rather than warning.
 
 ## Development
 
-Node 24 (`.nvmrc`; CI uses the same file).
+Node 24 (`.nvmrc`; Cloudflare's build reads the same file).
 
 ```bash
 npm run dev           # app at localhost:5183, hot reload, no service worker
 npm test              # unit tests
 npm run build         # typecheck + production build into dist/
-npm run preview       # serve dist/ as production does, service worker included
+npm run preview       # serve dist/ from the Worker as production does, at :4173
 ```
 
 `npm run preview` is the only way to see the offline cache and the
 update-on-next-load behaviour locally; `npm run dev` never registers the
-service worker.
+service worker. It runs the real Worker over a local KV, so sync works there
+without touching a real pad. It serves whatever is in `dist/`, so build first.
 
-**Sync without touching real pads.** `npm run dev` talks to the production
-Worker, so a pad you create or edit from it is a real pad. For sync work, run
-the Worker locally instead — it keeps its KV in `worker/.wrangler/`, needs no
-Cloudflare login, and is gone when you delete that folder:
+**Sync without touching real pads.** `npm run dev` talks to sprintpad.app, so
+a pad you create or edit from it is a real pad. For sync work, run the Worker
+locally instead — it keeps its KV in `.wrangler/`, needs no Cloudflare login,
+and is gone when you delete that folder:
 
 ```bash
 npm run dev:worker    # the Worker at localhost:8787, with a local KV
@@ -229,8 +223,8 @@ Removing a pad comes in two strengths, deliberately: **Remove here** forgets it
 on this device only, while **Delete** removes it for every device and needs a
 second click. Renaming is not offered; make a new pad and delete the old one.
 
-You are not asked for a server — the endpoint is a deployment detail baked in
-at build time (`VITE_SYNC_ENDPOINT` for self-hosters). Nothing is written until
+You are not asked for a server — pads sync to the site the app was loaded from
+(`VITE_SYNC_ENDPOINT` points a build elsewhere, for self-hosters). Nothing is written until
 a sync actually succeeds, so a wrong password leaves the browser exactly as it
 was rather than wedging later loads in a state that needs repairing.
 
@@ -257,8 +251,8 @@ If two devices edit the same pad apart, you are asked which to keep rather than
 one silently winning — and the other side is still in `Restore an earlier
 version`, because joining or pulling a pad snapshots what was here first.
 
-The server is `worker/` — a Cloudflare Worker of about a hundred lines over a KV
-namespace. See `worker/README.md` to deploy your own.
+The server is `worker/` — about a hundred lines over a KV namespace, in the
+same Worker that serves the app. See `worker/README.md` to deploy your own.
 
 **Offline.** The app installs as a PWA and its files are cached, so it opens
 without a network. One consequence worth knowing: a page load is served from

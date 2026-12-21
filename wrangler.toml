@@ -1,0 +1,22 @@
+# One Worker is the whole of sprintpad.app: it serves the built app from dist/
+# and answers the sync API at /pad/<id> on the same origin. Cloudflare builds
+# and deploys it on every push to main (see "Deploying" in README.md).
+name = "sprintpad"
+main = "worker/index.js"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./dist"
+# Every pad has its own path (/happy) and they are all the same app, so a path
+# with no file behind it gets index.html rather than a 404.
+not_found_handling = "single-page-application"
+# The sync API must reach the Worker, never fall through to index.html. "pad"
+# is a reserved pad name (src/sync/padId.ts), so no pad's page lives under it.
+run_worker_first = ["/pad/*"]
+
+# A namespace id, not a secret: it is useless without access to the Cloudflare
+# account that owns it. Deploying your own means replacing it with your own,
+# created by: npx wrangler kv namespace create PADS
+[[kv_namespaces]]
+binding = "PADS"
+id = "9a6226c810ed4b0ebdc822dfb23b5bda"

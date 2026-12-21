@@ -1,19 +1,20 @@
 # Sprintpad
 
-Keyboard-first focus notepad: a Vite + TypeScript PWA on CodeMirror 6, served
-from GitHub Pages at https://sprintpad.app. Opt-in sync goes through a small
-Cloudflare Worker (`worker/`) over KV, holding pads encrypted in the browser.
+Keyboard-first focus notepad: a Vite + TypeScript PWA on CodeMirror 6. One
+Cloudflare Worker (`wrangler.toml`, code in `worker/`) is all of
+https://sprintpad.app: it serves the built app and answers opt-in sync at
+`/pad/<id>` over KV, holding pads encrypted in the browser.
 README.md is the spec for behaviour; read the relevant part before changing it.
 
 ## Commands
 
-- `npm run dev`: app at localhost:5183. **Syncs to the production Worker.**
+- `npm run dev`: app at localhost:5183. **Syncs to production (sprintpad.app).**
 - `npm run dev:worker` + `npm run dev:local`: the Worker locally on :8787 with
   a local KV, and the app pointed at it. Use these for anything touching sync,
   so no real pad is created or written.
-- `npm test`, `npm run typecheck`, `npm run build`, `npm run preview` (the
-  production build with its service worker, on :4173 or the launch config's
-  :4183).
+- `npm test`, `npm run typecheck`, `npm run build`, `npm run preview` (serves
+  `dist/` from the Worker with a local KV, as production does, on :4173 or the
+  launch config's :4183; build first).
 - `.claude/launch.json` has a config for each of these.
 
 Vite allows one dev server per folder, so `dev` and `dev:local` cannot run at
@@ -21,13 +22,14 @@ the same time.
 
 ## Shipping
 
-- Push to `main` and `.github/workflows/deploy.yml` tests, builds and publishes
-  to Pages. There are no PRs or branches in the history; work lands on `main`.
+- Push to `main` and Cloudflare's Git integration (Workers Builds) tests,
+  builds and deploys the Worker; logs are in the Cloudflare dashboard. There
+  are no PRs or branches in the history; work lands on `main`.
 - Confirm a deploy by matching the hashed script name in
   `curl -s https://sprintpad.app` against `dist/index.html` from a local build
   of the same commit (builds are reproducible across machines).
-- The Worker is not deployed by CI: `npm run deploy:worker` (needs a Cloudflare
-  login on the account that owns the KV namespace in `worker/wrangler.toml`).
+- `npm run deploy` deploys from this machine instead (needs a Cloudflare login
+  on the account that owns the KV namespace in `wrangler.toml`).
 
 ## Conventions
 
