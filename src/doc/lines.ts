@@ -7,6 +7,10 @@
  * every change, but the phone replaces the document as a string and gets
  * nothing. Without it, adding a task above the one being focused on left the
  * session pointing at whatever slid into its place, and Done ticked that.
+ *
+ * The editor's mapping is only as good as the change it is given, though, so
+ * a document arriving from another device is handed to it as just the lines
+ * that differ (`changedSpans`) rather than as a whole new text.
  */
 
 /**
@@ -138,4 +142,151 @@ export function mapPositions(
     if (below - fromA !== toB - fromB) return null;
     return place(fromB + (index - fromA), column);
   });
+}
+
+/** One replacement in a document, as CodeMirror takes it. */
+export interface Span {
+  from: number;
+  to: number;
+  insert: string;
+  /**
+   * Which way a position sitting exactly at `from` should go: -1 stays before
+   * the inserted text, 1 moves past it. See `changedSpans`.
+   */
+  assoc: -1 | 1;
+}
+
+/**
+ * Past this many cells the line table costs more than it is worth, and the
+ * whole middle is rewritten as one block instead: still correct, just less
+ * careful with a caret inside it. A document has to be thousands of lines
+ * long, edited at both ends at once, to get here.
+ */
+const MAX_TABLE = 4_000_000;
+
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * The replacements that turn `before` into `after`, in document order and
+ * with positions in `before`; none when they are already the same.
+ *
+ * The editor needs this to take a document from another device without
+ * moving the caret to a different task. Swapping in the whole text kept the
+ * caret's character offset, so a line added above sent typing into whatever
+ * had slid under it. Rewriting only what changed lets CodeMirror carry the
+ * caret, the selection and the focus anchors across the edit.
+ *
+ * Whole lines are matched first, and each block of lines that differs is its
+ * own replacement, so a caret between two edits is left alone rather than
+ * swept into one span covering both. Characters are compared only inside a
+ * block whose lines were rewritten. A character-level diff alone gets line
+ * boundaries wrong: a task "Pressing on" added above "Press ⌘/" shares the
+ * characters "Press", so it would land inside the line the caret was on.
+ *
+ * Lines that were purely added hang off the end of the line above them, so a
+ * caret at the end of that line stays where it is. Only at the very top is
+ * there no line above, and there the insertion pushes the first line down: a
+ * caret at offset zero belongs to that line, so `assoc` says to follow it.
+ */
+export function changedSpans(before: string, after: string): Span[] {
+  if (before === after) return [];
+
+  const a = before.split("\n");
+  const b = after.split("\n");
+  const starts = lineStarts(a);
+  const endOf = (index: number): number => starts[index]! + a[index]!.length;
+
+  const kept = matchedLines(a, b);
+  const spans: Span[] = [];
+
+  // Walk the matched pairs, with a sentinel past the end of both documents.
+  let lastA = -1;
+  let lastB = -1;
+  for (const [i, j] of [...kept, [a.length, b.length] as const]) {
+    const span = block(lastA, i, b.slice(lastB + 1, j));
+    if (span) spans.push(span);
+    lastA = i;
+    lastB = j;
+  }
+  return spans;
+
+  /** The replacement for the lines strictly between `above` and `below` in `a`. */
+  function block(above: number, below: number, added: string[]): Span | null {
+    const firstGone = above + 1;
+    const lastGone = below - 1;
+
+    if (firstGone > lastGone) {
+      if (added.length === 0) return null;
+      const text = added.join("\n");
+      if (above >= 0) {
+        const at = endOf(above);
+        return { from: at, to: at, insert: `\n${text}`, assoc: -1 };
+      }
+      return { from: 0, to: 0, insert: `${text}\n`, assoc: 1 };
+    }
+
+    // Only removals: take the line break before them with them, or after them
+    // at the top, so no blank line is left behind.
+    if (added.length === 0) {
+      if (above >= 0) return { from: endOf(above), to: endOf(lastGone), insert: "", assoc: -1 };
+      return { from: 0, to: starts[below]!, insert: "", assoc: -1 };
+    }
+
+    /*
+     * Lines rewritten. The first and last lines on each side differ, or the
+     * match would have paired them, so trimming shared characters from either
+     * end can never reach past a line break.
+     */
+    const from = starts[firstGone]!;
+    const to = endOf(lastGone);
+    const removed = before.slice(from, to);
+    const insert = added.join("\n");
+
+    const most = Math.min(removed.length, insert.length);
+    let same = 0;
+    while (same < most && removed[same] === insert[same]) same++;
+    let sameEnd = 0;
+    while (
+      sameEnd < most - same &&
+      removed[removed.length - 1 - sameEnd] === insert[insert.length - 1 - sameEnd]
+    ) {
+      sameEnd++;
+    }
+    // Never split an emoji or any other character made of two code units.
+    if (same > 0 && isHighSurrogate(removed.charCodeAt(same - 1))) same--;
+    if (sameEnd > 0 && isLowSurrogate(removed.charCodeAt(removed.length - sameEnd))) sameEnd--;
+
+    return {
+      from: from + same,
+      to: to - sameEnd,
+      insert: insert.slice(same, insert.length - sameEnd),
+      assoc: -1,
+    };
+  }
+}
+
+/**
+ * Line pairs kept between two versions, in order: `survivingLines`, unless
+ * its table would be too big, in which case only the untouched head and tail.
+ */
+function matchedLines(a: readonly string[], b: readonly string[]): [number, number][] {
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (
+    tail < a.length - head &&
+    tail < b.length - head &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  ) {
+    tail++;
+  }
+
+  if ((a.length - head - tail) * (b.length - head - tail) <= MAX_TABLE) {
+    return [...survivingLines(a, b)].sort(([x], [y]) => x - y);
+  }
+  const pairs: [number, number][] = [];
+  for (let k = 0; k < head; k++) pairs.push([k, k]);
+  for (let k = tail; k > 0; k--) pairs.push([a.length - k, b.length - k]);
+  return pairs;
 }

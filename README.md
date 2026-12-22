@@ -39,11 +39,22 @@ Anything else
 - A line starting with `#` is a header.
 - `[x] ` marks a task complete, but you never type it — `⌘D` and the checkbox
   write it for you.
+- The `# ` and `[x] ` markers are hidden, and the editor treats each as one
+  piece: the caret never stops inside one, `Enter` at the head of the text
+  pushes the whole line down, and `Delete` at the end of the line above joins
+  the text without dragging the marker up with it. `Delete` on a blank line
+  removes just that line.
+- A web address is drawn short and clickable; the text still holds all of it.
+  The caret steps over a link in one go. `Backspace` after one takes a letter
+  while the end of the address is on screen, and the whole link when it is cut
+  off with an `…`.
 - Indentation is two spaces per level.
 - **Position is priority.** There are no priority fields — move the important
   thing to the top.
 - A thin rule in the left margin marks the line under the cursor, so it is
-  always clear which task `⌘Enter` and `⌘D` will act on.
+  always clear which task `⌘Enter` and `⌘D` will act on. A selection acts on
+  the lines it covers; one that ends at the very start of a line leaves that
+  line out, and triple-clicking a line selects that line alone.
 
 Paste a list of plain lines and they are simply tasks. Pasting a markdown
 checklist works too: `- [ ]`, `- [x]` and `☐`/`☑` are all understood. To get
@@ -59,7 +70,7 @@ your list out, select it and copy — it is plain text.
 | Focus on several tasks at once | select the lines, then `⌘Enter` |
 | Start without the keyboard | the **Start** button in the panel |
 | Complete task | `⌘D` |
-| Unwrap a header or completed task | `Backspace` at the head of the text |
+| Unwrap a header or completed task | `Backspace` (or `⌥⌫` / `⌘⌫`) at the head of the text |
 | Make a line a header | type `# `, or "Toggle header" in `⌘K` |
 | Move task up / down | `⌘↑` / `⌘↓` (or `⌥↑` / `⌥↓`) |
 | Indent / outdent | `Tab` / `⇧Tab` |
@@ -101,7 +112,12 @@ itself once every task in it is ticked off. The timer is wall-clock based, so it
 backgrounded tab and survives a page reload mid-session.
 
 Keep editing while it runs: the session stays attached to its task as you
-rewrite and reorder the list around it.
+rename it and rewrite and reorder the list around it, through a reload as well.
+It ends by itself once the task is deleted.
+
+A countdown never counts for more than its length, so a laptop that slept
+through the end of a 50-minute session reports 50 minutes. Counting up has no
+length to stop at, and does include the time asleep.
 
 When the timer ends you choose — **Done**, **Keep working**, or **Take break**.
 Nothing is ever marked complete just because a timer expired. And completing a
@@ -191,6 +207,10 @@ directly: `src/doc/grammar.ts` and `paste.ts` (the line grammar),
 Storage is `localStorage`, per browser. There is no account and no server —
 that is the default and the ordinary way to use Sprintpad.
 
+**Two tabs on one list** — or a tab and the installed app — share it. Each takes
+in what the other saves as it is saved. If both change the same line within the
+same moment, both versions of the line are kept, one above the other.
+
 **Earlier versions.** Undo only reaches back as far as the current page — a
 reload throws its history away. So the document is copied every few minutes as
 you work, keeping the last dozen states, and `⌘K → Restore an earlier version`
@@ -250,6 +270,11 @@ returned by the server. A pad with no token yet belongs to its first writer.
 If two devices edit the same pad apart, you are asked which to keep rather than
 one silently winning — and the other side is still in `Restore an earlier
 version`, because joining or pulling a pad snapshots what was here first.
+
+Undo is for what was typed on this device: `⌘Z` never takes back a change that
+arrived from another one, which would then undo it there too. On a phone,
+**Edit as text** merges your edits into the list when you tap Done, so anything
+that arrived while it was open stays.
 
 The server is `worker/` — about a hundred lines over a KV namespace, in the
 same Worker that serves the app. See `worker/README.md` to deploy your own.

@@ -1,8 +1,16 @@
 import { defaultKeymap, history, historyKeymap, moveLineDown, moveLineUp } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, Prec } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Prec, Transaction } from "@codemirror/state";
 import { EditorView, drawSelection, keymap, placeholder } from "@codemirror/view";
-import { deleteLineHead, indentTasks, insertTaskLine, outdentTasks, toggleTaskDone } from "./commands";
+import {
+  deleteLineBreak,
+  deleteLineHead,
+  deleteMarker,
+  indentTasks,
+  insertTaskLine,
+  outdentTasks,
+  toggleTaskDone,
+} from "./commands";
 import { sprintpadDecorations } from "./decorations";
 import { completeLineAt, focusTargetsIn, nextOpenTaskAfter, toggleDone, type TaskTarget } from "./edits";
 import {
@@ -10,11 +18,16 @@ import {
   focusAnchorsField,
   reanchorTo,
   resolveFocusedLines,
+  rewritingFocused,
   setFocusAnchors,
 } from "./focusField";
 import { dragRows } from "./dragRows";
 import { INDENT_UNIT, parseLine } from "./grammar";
+import { changedSpans } from "./lines";
+import { linkAtomsField } from "./linkAtoms";
 import { markerInputAction, setSwallowedMarker, swallowedMarkerField } from "./markerInput";
+import { keepCaretOffMarkers, markerAtomsField } from "./markers";
+import { keepPointerSelectionOnLine } from "./pointerSelection";
 import { pendingTaskField, setPendingTask } from "./pendingTask";
 import { transformPastedText } from "./paste";
 
@@ -108,6 +121,12 @@ export function createEditor(hooks: EditorHooks) {
     keymap.of([
       { key: "Enter", run: insertTaskLine },
       { key: "Backspace", run: deleteLineHead },
+      { key: "Alt-Backspace", run: deleteMarker },
+      { key: "Mod-Backspace", run: deleteMarker },
+      { key: "Delete", run: deleteLineBreak },
+      { key: "Alt-Delete", run: deleteLineBreak },
+      { key: "Mod-Delete", run: deleteLineBreak },
+      { mac: "Ctrl-d", run: deleteLineBreak },
       { key: "Mod-Enter", run: startFocus, preventDefault: true },
       { key: "Mod-d", run: toggleTaskDone, preventDefault: true },
       { key: "Mod-ArrowUp", run: moveLineUp, preventDefault: true },
@@ -201,6 +220,12 @@ export function createEditor(hooks: EditorHooks) {
         pendingTaskField,
         swallowedMarkerField,
         markerInput,
+        markerAtomsField,
+        EditorView.atomicRanges.of((view) => view.state.field(markerAtomsField)),
+        keepCaretOffMarkers,
+        linkAtomsField,
+        EditorView.atomicRanges.of((view) => view.state.field(linkAtomsField)),
+        keepPointerSelectionOnLine,
         sprintpadDecorations((clicked, pos) => {
           // Toggle the clicked line without disturbing the real selection.
           const at = clicked.state.update({ selection: { anchor: pos } }).state;
@@ -259,22 +284,45 @@ export function createEditor(hooks: EditorHooks) {
       return view.state.doc.toString();
     },
 
-    /** Replaces the document as one undoable edit. */
     /**
+     * Replaces the document. One the user asked for is a single undoable edit.
+     *
      * `keepCursor` is for a document that arrived rather than one the user
      * asked for: a pull from another device must not yank the caret to the top
-     * or steal focus out of whatever is open. There is no honest mapping
-     * between two different texts, so the offset is simply clamped -- close to
-     * where you were, which is all that can be promised.
+     * or steal focus out of whatever is open. Only the part that differs is
+     * rewritten, so CodeMirror carries the caret through the edit the way it
+     * does for typing -- a task added above the one you are typing in moves it
+     * down a line instead of moving your typing into the task above.
+     *
+     * An arrival also stays out of the undo history. ⌘Z takes back what was
+     * typed here; when it took back the other device's change instead, the
+     * next sync carried that undo to the other device too. The version history
+     * is where an unwanted arrival is recovered from.
      */
     setDoc(doc: string, options?: { keepCursor?: boolean }): void {
-      const head = Math.min(view.state.selection.main.head, doc.length);
+      const spans = changedSpans(view.state.doc.toString(), doc);
+      if (!options?.keepCursor) {
+        view.dispatch({ changes: spans, selection: { anchor: 0 }, userEvent: "input" });
+        view.focus();
+        return;
+      }
+      if (spans.length === 0) return;
+
+      const changes = view.state.changes(spans);
+      // A caret exactly where lines were inserted goes whichever way that
+      // insertion says; everywhere else CodeMirror's usual rule holds.
+      const carry = (pos: number): number =>
+        changes.mapPos(pos, spans.find((s) => s.from === pos && s.to === pos)?.assoc ?? -1);
+      const { ranges, mainIndex } = view.state.selection;
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: doc },
-        selection: { anchor: options?.keepCursor ? head : 0 },
+        changes,
+        selection: EditorSelection.create(
+          ranges.map((range) => EditorSelection.range(carry(range.anchor), carry(range.head))),
+          mainIndex,
+        ),
+        annotations: Transaction.addToHistory.of(false),
         userEvent: "input",
       });
-      if (!options?.keepCursor) view.focus();
     },
 
     setDark(dark: boolean): void {
@@ -317,6 +365,11 @@ export function createEditor(hooks: EditorHooks) {
 
       const resolved = lines.length === titles.length ? lines : resolveFocusedLines(state, titles);
       view.dispatch({ effects: setFocusAnchors.of(resolved.map(anchorForLine)) });
+    },
+
+    /** Whether a focused task is empty only because it is being retyped. */
+    isRewriting(): boolean {
+      return rewritingFocused(view.state);
     },
 
     /** Marks lines complete and parks the cursor on the next open task (§13). */

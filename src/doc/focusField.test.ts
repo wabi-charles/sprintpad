@@ -8,6 +8,7 @@ import {
   focusAnchorsField,
   reanchorTo,
   resolveFocusedLines,
+  rewritingFocused,
   setFocusAnchors,
 } from "./focusField";
 import { parseLine } from "./grammar";
@@ -110,6 +111,71 @@ describe("a single focused task", () => {
     expect(next.field(focusAnchorsField)).toEqual([]);
   });
 
+  it("follows a rename that replaces the first word, or all of it", () => {
+    const state = focusedState(["Pay taxes"], "# TODAY\nfirst\nPay taxes\nthird");
+    const { from, to } = anchoredLines(state)[0]!;
+    const word = state.update({ changes: { from, to: from + 3, insert: "File" } }).state;
+    expect(focusedTexts(word)).toEqual(["File taxes"]);
+    const all = state.update({ changes: { from, to, insert: "S" } }).state;
+    expect(focusedTexts(all)).toEqual(["S"]);
+  });
+
+  it("does the same on a completed or nested task", () => {
+    const state = focusedState(["Pay taxes"], "first\n  [x] Pay taxes");
+    const text = state.doc.length - "Pay taxes".length;
+    const next = state.update({ changes: { from: text, to: state.doc.length, insert: "File" } }).state;
+    expect(next.doc.toString()).toBe("first\n  [x] File");
+    expect(focusedTexts(next)).toEqual(["File"]);
+  });
+
+  it("holds on while the task is cleared and typed again, and through the Enter after", () => {
+    let state = focusedState();
+    const { from, to } = anchoredLines(state)[0]!;
+    const at = (pos: number, end: number, insert: string) => {
+      state = state.update({
+        changes: { from: pos, to: end, insert },
+        selection: { anchor: pos + insert.length },
+      }).state;
+    };
+
+    at(from, to, "");
+    expect(focusedTexts(state)).toEqual([]);
+    expect(rewritingFocused(state)).toBe(true);
+
+    at(from, from, "n");
+    at(from + 1, from + 1, "e");
+    at(from + 2, from + 2, "w");
+    expect(rewritingFocused(state)).toBe(false);
+    expect(focusedTexts(state)).toEqual(["new"]);
+
+    at(from + 3, from + 3, "\n");
+    at(from + 4, from + 4, "another");
+    expect(focusedTexts(state)).toEqual(["new"]);
+  });
+
+  it("stays with a one-letter task when Enter opens a line below it", () => {
+    const state = focusedState(["a"], "a\nb");
+    const next = state.update({ changes: { from: 1, insert: "\nnext" } }).state;
+    expect(focusedTexts(next)).toEqual(["a"]);
+  });
+
+  it("goes down with the text when Enter is pressed in front of it", () => {
+    const state = focusedState();
+    const { from } = anchoredLines(state)[0]!;
+    const next = state.update({ changes: { from, insert: "above\n" } }).state;
+    expect(focusedTexts(next)).toEqual(["focused"]);
+  });
+
+  it("does not slide onto the line above when an emptied task is removed", () => {
+    const state = focusedState();
+    const { from, to } = anchoredLines(state)[0]!;
+    const emptied = state.update({ changes: { from, to }, selection: { anchor: from } }).state;
+    const upward = emptied.update({ changes: { from: from - 1, to: from } }).state;
+    expect(upward.field(focusAnchorsField)).toEqual([]);
+    const downward = emptied.update({ changes: { from, to: from + 1 } }).state;
+    expect(downward.field(focusAnchorsField)).toEqual([]);
+  });
+
   it("is cleared by an explicit effect", () => {
     expect(focusedTexts(focusedState().update({ effects: setFocusAnchors.of([]) }).state)).toEqual([]);
   });
@@ -186,6 +252,29 @@ describe("resolveFocusedLines", () => {
     const renamed = state.update({ changes: { from: state.selection.main.head, insert: " v2" } })
       .state;
     expect(resolveFocusedLines(renamed, ["focused"]).map((l) => l.text)).toEqual(["focused v2"]);
+  });
+
+  it("finds a task whose text was cut and pasted onto another line", () => {
+    const state = focusedState();
+    const { from, to } = anchoredLines(state)[0]!;
+    const cut = state.update({ changes: { from, to }, selection: { anchor: from } }).state;
+    const end = cut.doc.length;
+    const pasted = cut.update({
+      changes: { from: end, insert: "\nfocused" },
+      selection: { anchor: end + 8 },
+    }).state;
+    expect(resolveFocusedLines(pasted, ["focused"]).map((l) => l.number)).toEqual([5]);
+    expect(reanchorTo(pasted, ["focused"])).not.toBeNull();
+  });
+
+  it("does not jump to a namesake while the task is being retyped", () => {
+    const state = focusedState(["same"], "same\nother");
+    const cleared = state.update({
+      changes: [{ from: 0, to: 4 }, { from: state.doc.length, insert: "\nsame" }],
+      selection: { anchor: 0 },
+    }).state;
+    expect(resolveFocusedLines(cleared, ["same"])).toEqual([]);
+    expect(reanchorTo(cleared, ["same"])).toBeNull();
   });
 
   it("recovers a cut-and-repasted task by its title", () => {

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { openCount, rowAt, rowsFor, sectionsFor } from "./rows";
+import {
+  anchorsFor,
+  focusedRows,
+  openCount,
+  rewritingRow,
+  rowAt,
+  rowStart,
+  rowsFor,
+  sectionsFor,
+} from "./rows";
 
 const DOC = [
   "# TODAY",
@@ -93,5 +102,55 @@ describe("sections", () => {
     const withIt = sectionsFor(rows, fresh.from)[0]!;
     expect(withIt.rows).toHaveLength(2);
     expect(withIt.rows[1]!.from).toBe(fresh.from);
+  });
+});
+
+describe("where a row starts", () => {
+  it("is the start of the line, from anywhere in it", () => {
+    const row = rowsFor(DOC)[2]!;
+    for (const at of [row.from, row.from + 2, row.to]) expect(rowStart(DOC, at)).toBe(row.from);
+    expect(rowStart(DOC, 0)).toBe(0);
+    expect(rowStart("\nb", 0)).toBe(0);
+  });
+});
+
+describe("the rows a session is on", () => {
+  const at = (doc: string, text: string) => rowsFor(doc).find((row) => row.text === text)!.from;
+  const names = (doc: string, anchors: number[]) =>
+    anchors.map((anchor) => rowAt(rowsFor(doc), anchor)?.text);
+
+  it("goes by position first, so a renamed task is still found", () => {
+    const doc = DOC.replace("Ship it", "Ship it all");
+    expect(focusedRows(doc, [at(doc, "Ship it all")], ["Ship it"]).map((r) => r.text)).toEqual([
+      "Ship it all",
+    ]);
+  });
+
+  it("takes one row for each name, not every row called that", () => {
+    const doc = "Email\nOther\nEmail";
+    expect(focusedRows(doc, [], ["Email"]).map((r) => r.from)).toEqual([0]);
+    expect(focusedRows(doc, [], ["Email", "Email"]).map((r) => r.from)).toEqual([0, 12]);
+  });
+
+  it("waits for a row being retyped instead of looking for its old name", () => {
+    const doc = "\nEmail";
+    expect(focusedRows(doc, [0], ["Email"], 0)).toEqual([]);
+    expect(rewritingRow(doc, [0], 0)).toBe(true);
+    // Once the row is closed, an empty one is just a gap in the list.
+    expect(rewritingRow(doc, [0], null)).toBe(false);
+    expect(focusedRows(doc, [0], ["Email"], null).map((r) => r.from)).toEqual([1]);
+  });
+
+  it("does not hand a stored session to the row that slid into its place", () => {
+    const was = "Alpha\nBravo\nCharlie";
+    const stored = [at(was, "Bravo")];
+    const now = "Added\nAlpha\nBravo\nCharlie";
+    expect(names(now, stored)).toEqual(["Alpha"]);
+    expect(names(now, anchorsFor(now, stored, ["Bravo"]))).toEqual(["Bravo"]);
+    expect(names(was, anchorsFor(was, stored, ["Bravo"]))).toEqual(["Bravo"]);
+  });
+
+  it("anchors to nothing when the task is gone", () => {
+    expect(anchorsFor("Alpha\nCharlie", [6], ["Bravo"])).toEqual([]);
   });
 });

@@ -41,6 +41,8 @@ export interface LifecycleDeps {
   settings(): Settings;
   /** Where the session's tasks are in the document at this moment. */
   locate(tasks: readonly string[]): FocusedTask[];
+  /** Whether a focused task is empty only because it is being retyped. */
+  isRewriting(): boolean;
   /** The tasks a session would cover if started right now. */
   candidates(): FocusedTask[];
   anchorTo(positions: readonly number[]): void;
@@ -142,10 +144,25 @@ export function createSessionController(deps: LifecycleDeps) {
       else end(true);
     },
 
-    /** A session is finished when every task in it is, not the first. */
+    /**
+     * A session is finished when every task in it is, not the first.
+     *
+     * The titles are kept up with renames as they happen. They are what finds
+     * the tasks again after a reload or a move, so a title from before the
+     * rename would find nothing and end the session. Saving them is left to
+     * the save of the document that this change is about to cause.
+     */
     noteDocChange(): void {
       if (!session) return;
       const located = deps.locate(session.tasks);
+      const titles = located.map((task) => task.text);
+      if (
+        titles.length === session.tasks.length &&
+        titles.every((title) => title.trim() !== "") &&
+        titles.some((title, i) => title !== session!.tasks[i])
+      ) {
+        session = { ...session, tasks: titles };
+      }
       if (located.length > 0 && located.every((task) => task.completed)) end(true);
     },
 
@@ -203,7 +220,7 @@ export function createSessionController(deps: LifecycleDeps) {
 
       // A session belongs to its tasks. Once they are gone from the document,
       // the panel is naming something that no longer exists.
-      if (deps.locate(session.tasks).length > 0) {
+      if (deps.locate(session.tasks).length > 0 || deps.isRewriting()) {
         taskMissingSince = null;
       } else {
         taskMissingSince ??= now;

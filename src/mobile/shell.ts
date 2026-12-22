@@ -7,11 +7,12 @@ import { createSnapshotsView } from "../ui/snapshotsView";
 import { createMusicBar } from "../ui/musicBar";
 import { createTheme } from "../ui/theme";
 import { createUnlockView } from "../ui/unlockView";
+import { mergeKeepingBoth } from "../sync/merge";
 import type { SyncStatus } from "../sync/pad";
 import { createFocusSheet } from "./focusSheet";
 import { createListView } from "./listView";
 import { createMenuSheet, createTextView } from "./menuSheet";
-import { rowAt, rowsFor, type Row } from "./rows";
+import { anchorsFor, focusedRows, rewritingRow, rowsFor } from "./rows";
 import { toggleDoneAt, type Applied } from "./ops";
 import "./mobile.css";
 
@@ -97,15 +98,15 @@ export function startMobile(): void {
     function set(next: string, options?: { render?: boolean }): void {
       follow(next);
       doc = next;
+      // A task that had to be found again by name is followed by position
+      // from here on, so that it can be renamed.
+      const tasks = core.sessions.session?.tasks;
+      if (tasks) {
+        const rows = focusedRows(doc, anchors, tasks, list.editing);
+        if (rows.length === tasks.length) anchors = rows.map((row) => row.from);
+      }
       hooks.onDocChange(doc);
       if (options?.render !== false) list?.render();
-    }
-
-    function tasksAt(positions: readonly number[]): Row[] {
-      const rows = rowsFor(doc);
-      return positions
-        .map((at) => rowAt(rows, at))
-        .filter((row): row is Row => row !== null && row.kind === "task");
     }
 
     list = createListView(app, {
@@ -138,14 +139,14 @@ export function startMobile(): void {
        * so a task that was renamed while focused is still found and one that
        * moved is not confused with its neighbour.
        */
-      locate: (titles) => {
-        const byAnchor = tasksAt(anchors);
-        const rows =
-          byAnchor.length === titles.length
-            ? byAnchor
-            : rowsFor(doc).filter((row) => row.kind === "task" && titles.includes(row.text));
-        return rows.map((row) => ({ from: row.from, text: row.text, completed: row.done }));
-      },
+      locate: (titles) =>
+        focusedRows(doc, anchors, titles, list.editing).map((row) => ({
+          from: row.from,
+          text: row.text,
+          completed: row.done,
+        })),
+
+      isRewriting: () => rewritingRow(doc, anchors, list.editing),
 
       /** Whatever was last touched, or the first task still open. */
       candidates: () => {
@@ -177,8 +178,8 @@ export function startMobile(): void {
         if (next !== doc) set(next);
       },
       anchors: () => anchors,
-      restoreFocus: (stored) => {
-        anchors = [...stored];
+      restoreFocus: (stored, titles) => {
+        anchors = anchorsFor(doc, stored, titles);
         list.render();
       },
     };
@@ -227,7 +228,9 @@ export function startMobile(): void {
   const textView = createTextView(
     app,
     () => core.surface.getDoc(),
-    (doc) => core.restoreVersion(doc),
+    // The list goes on syncing underneath while the text is open, so what was
+    // changed in it is merged in rather than laid over whatever arrived.
+    (doc, opened) => core.restoreVersion(mergeKeepingBoth(opened, doc, core.surface.getDoc())),
   );
 
   const menu = createMenuSheet(app, () => [

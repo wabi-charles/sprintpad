@@ -76,7 +76,55 @@ function changesFrom(base: readonly string[], side: readonly string[]): Change[]
   return changes;
 }
 
+/** One device's version of the ancestor lines from `start` up to `end`. */
+function sideOf(
+  ancestor: readonly string[],
+  changes: readonly Change[],
+  start: number,
+  end: number,
+): string[] {
+  const out: string[] = [];
+  let at = start;
+  for (const change of changes) {
+    out.push(...ancestor.slice(at, change.start), ...change.replacement);
+    at = change.end;
+  }
+  out.push(...ancestor.slice(at, end));
+  return out;
+}
+
+/**
+ * What to write where both sides rewrote the same ancestor lines, or null to
+ * give up on the whole merge.
+ */
+type Settle = (was: string[], ours: string[], yours: string[]) => string[] | null;
+
+/** Merge, or report a conflict: a clash is a person's to settle. */
 export function mergeDocs(base: string, mine: string, theirs: string): MergeResult {
+  const doc = merge(base, mine, theirs, () => null);
+  return doc === null ? { kind: "conflict" } : { kind: "clean", doc };
+}
+
+/**
+ * Merge without ever asking, for when there is nobody to ask or no point in
+ * it: two tabs of one browser, or a text view closing over a list that moved
+ * on underneath it.
+ *
+ * Where both sides rewrote the same line, both versions stay, one above the
+ * other. A task listed twice is seen and tidied up in a second; one that was
+ * silently dropped is not. What a side merely left alone does not count as its
+ * version, so a line the other side deleted or rewrote does not come back.
+ */
+export function mergeKeepingBoth(base: string, mine: string, theirs: string): string {
+  const doc = merge(base, mine, theirs, (was, ours, yours) => [
+    ...ours.filter((line) => yours.includes(line) || !was.includes(line)),
+    ...yours.filter((line) => !was.includes(line) && !ours.includes(line)),
+  ]);
+  // Unreachable: the settlement above never gives up.
+  return doc ?? mine;
+}
+
+function merge(base: string, mine: string, theirs: string, settle: Settle): string | null {
   const ancestor = lines(base);
   const ours = changesFrom(ancestor, lines(mine));
   const yours = changesFrom(ancestor, lines(theirs));
@@ -85,6 +133,40 @@ export function mergeDocs(base: string, mine: string, theirs: string): MergeResu
   let bi = 0;
   let oi = 0;
   let yi = 0;
+
+  /**
+   * Settle the clash starting at ancestor line `start`, and move past it. The
+   * clash runs on for as long as either side's changes overlap what is already
+   * in it. False when it could not be settled.
+   */
+  function settleFrom(start: number, reach: number): boolean {
+    let end = reach;
+    let oe = oi;
+    let ye = yi;
+    for (;;) {
+      const ourNext = ours[oe];
+      const yourNext = yours[ye];
+      if (ourNext && ourNext.start < end) {
+        end = Math.max(end, ourNext.end);
+        oe++;
+      } else if (yourNext && yourNext.start < end) {
+        end = Math.max(end, yourNext.end);
+        ye++;
+      } else break;
+    }
+
+    const settled = settle(
+      ancestor.slice(start, end),
+      sideOf(ancestor, ours.slice(oi, oe), start, end),
+      sideOf(ancestor, yours.slice(yi, ye), start, end),
+    );
+    if (settled === null) return false;
+    out.push(...settled);
+    bi = end;
+    oi = oe;
+    yi = ye;
+    return true;
+  }
 
   while (bi < ancestor.length || oi < ours.length || yi < yours.length) {
     const ourChange: Change | undefined = ours[oi];
@@ -146,12 +228,16 @@ export function mergeDocs(base: string, mine: string, theirs: string): MergeResu
         yi++;
         continue;
       }
-      return { kind: "conflict" };
+      if (!settleFrom(next, Math.max(a.end, b.end))) return null;
+      continue;
     }
 
     const mineTurn = oursHere ? ourChange! : yourChange!;
     const other = oursHere ? yourChange : ourChange;
-    if (other && other.start < mineTurn.end) return { kind: "conflict" };
+    if (other && other.start < mineTurn.end) {
+      if (!settleFrom(next, mineTurn.end)) return null;
+      continue;
+    }
 
     out.push(...mineTurn.replacement);
     bi = Math.max(bi, mineTurn.end);
@@ -159,5 +245,5 @@ export function mergeDocs(base: string, mine: string, theirs: string): MergeResu
     else yi++;
   }
 
-  return { kind: "clean", doc: out.join("\n") };
+  return out.join("\n");
 }

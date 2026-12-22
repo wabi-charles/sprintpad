@@ -188,6 +188,9 @@ export function createStore(backend: StorageLike, scope = "") {
   }
 
   return {
+    /** Where the document is kept, for noticing another tab writing it. */
+    docKey: KEYS.doc,
+
     /** Migrates a v1 document on the way out, exactly once. */
     loadDoc(): string | null {
       const doc = readRaw(KEYS.doc);
@@ -204,8 +207,10 @@ export function createStore(backend: StorageLike, scope = "") {
     },
 
     saveDoc(doc: string): void {
-      writeRaw(KEYS.doc, doc);
+      // The version first: another tab reads the document the moment it
+      // changes, and one with no version yet would be migrated as an old one.
       writeRaw(KEYS.docVersion, String(DOC_VERSION));
+      writeRaw(KEYS.doc, doc);
     },
 
     loadSettings(): Settings {

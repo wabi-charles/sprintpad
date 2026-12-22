@@ -60,12 +60,40 @@ export function createPadSync(hooks: PadSyncHooks) {
     return keys;
   }
 
+  /**
+   * Take up a sync another tab on this pad has finished since our last one.
+   *
+   * Tabs share one document through storage, so they have to share what it was
+   * last agreed to be as well. Judged against a stamp from before the other
+   * tab's sync, text that is already on the server looks like an edit made
+   * here, and the two versions of it like a conflict.
+   *
+   * Always read before the document: whoever syncs stores the document first,
+   * so the document read after this is at least as new.
+   */
+  function adoptNewerSync(): boolean {
+    if (!credentials?.lastSynced) return false;
+    const stored = hooks.store.loadCredentials();
+    if (!stored?.lastSynced) return false;
+    if (stored.salt !== credentials.salt || stored.password !== credentials.password) return false;
+    if (stored.lastSynced.updatedAt <= credentials.lastSynced.updatedAt) return false;
+    credentials = { ...credentials, lastSynced: stored.lastSynced };
+    return true;
+  }
+
   async function runOnce(): Promise<void> {
     if (padId === null || !credentials) return;
     const remote = createRemote(SYNC_ENDPOINT);
     const derived = await unlock();
 
+    adoptNewerSync();
     const stored = await remote.get(padId);
+    // Another tab synced while we were asking, so the answer may already be
+    // out of date. Ask again rather than act on it.
+    if (adoptNewerSync()) {
+      again = true;
+      return;
+    }
     const localDoc = hooks.getDoc();
     const decision = reconcile(localDoc, credentials.lastSynced, stored?.updatedAt ?? null);
 
@@ -139,9 +167,20 @@ export function createPadSync(hooks: PadSyncHooks) {
     running = true;
     if (!options?.quiet) setStatus({ kind: "working" });
     try {
+      let retries = 0;
       do {
         again = false;
-        await runOnce();
+        try {
+          await runOnce();
+        } catch (error) {
+          // Somebody saved between this tab's read and its write. Look again
+          // rather than calling it a conflict: usually the two merge.
+          if (error instanceof RemoteMovedOn && retries++ < 2) {
+            again = true;
+            continue;
+          }
+          throw error;
+        }
       } while (again);
     } catch (error) {
       // A wrong password and a pad that answers to a different one are the

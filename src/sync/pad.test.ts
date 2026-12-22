@@ -16,9 +16,9 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function harness(initialDoc: string, padId: string | null = "happy") {
+function harness(initialDoc: string, padId: string | null = "happy", backend = memoryStorage()) {
   let doc = initialDoc;
-  const store = createStore(memoryStorage(), padId ?? "");
+  const store = createStore(backend, padId ?? "");
   const applied: string[] = [];
   const statuses: string[] = [];
   const sync = createPadSync({
@@ -452,5 +452,86 @@ describe("a sync that half finished", () => {
 
     await phone.sync.sync({ quiet: true });
     expect(phone.doc).toBe(desk.doc);
+  });
+});
+
+describe("two tabs on one pad", () => {
+  /** Two tabs share one browser's storage, and so one set of credentials. */
+  async function twoTabs(doc: string) {
+    const backend = memoryStorage();
+    const a = harness(doc, "happy", backend);
+    await a.sync.unlockWith("hunter2");
+    const b = harness(doc, "happy", backend);
+    await b.sync.sync();
+    server.handler.mockClear();
+    return { a, b };
+  }
+  const writes = () => server.handler.mock.calls.filter(([, init]) => init?.method === "PUT").length;
+  const onServer = async () => {
+    const reader = harness("");
+    await reader.sync.unlockWith("hunter2");
+    return reader.doc;
+  };
+
+  it("does not mistake the other tab's sync for a conflict", async () => {
+    const { a, b } = await twoTabs("Buy");
+    a.setDoc("Buy milk");
+    await a.sync.sync();
+    // The rest of the word, typed in A and taken in by B through storage,
+    // before A has sent it. B last synced before either.
+    a.setDoc("Buy milk and eggs");
+    b.setDoc("Buy milk and eggs");
+    await b.sync.sync();
+
+    expect(b.sync.status.kind).toBe("synced");
+    expect(b.statuses).not.toContain("conflict");
+    expect(await onServer()).toBe("Buy milk and eggs");
+    await a.sync.sync();
+    expect(a.sync.status.kind).toBe("synced");
+  });
+
+  it("has nothing to send for what the other tab already sent", async () => {
+    const { a, b } = await twoTabs("Buy");
+    a.setDoc("Buy milk");
+    await a.sync.sync();
+    b.setDoc("Buy milk");
+    await b.sync.sync();
+    expect(writes()).toBe(1);
+    expect(b.applied).toEqual([]);
+  });
+
+  it("never puts back what the server said before the other tab saved", async () => {
+    const { a, b } = await twoTabs("Buy");
+    // B asks; before the answer is in, A saves and B takes A's text in.
+    const answer = server.handler.getMockImplementation()!;
+    server.handler.mockImplementationOnce(async (input, init) => {
+      const old = await answer(input, init);
+      a.setDoc("Buy milk");
+      await a.sync.sync();
+      b.setDoc("Buy milk");
+      return old;
+    });
+    await b.sync.sync();
+    expect(b.doc).toBe("Buy milk");
+    expect(await onServer()).toBe("Buy milk");
+  });
+
+  it("looks again when another device saves between the read and the write", async () => {
+    const first = harness("one\ntwo");
+    await first.sync.unlockWith("hunter2");
+    const second = harness("");
+    await second.sync.unlockWith("hunter2");
+
+    first.setDoc("one\ntwo\nfrom the first");
+    second.setDoc("zero\none\ntwo");
+    const answer = server.handler.getMockImplementation()!;
+    server.handler.mockImplementationOnce(async (input, init) => {
+      const old = await answer(input, init);
+      await second.sync.sync();
+      return old;
+    });
+    await first.sync.sync();
+    expect(first.sync.status.kind).toBe("synced");
+    expect(first.doc).toBe("zero\none\ntwo\nfrom the first");
   });
 });

@@ -95,7 +95,8 @@ export type MenuSheet = ReturnType<typeof createMenuSheet>;
 export function createTextView(
   parent: HTMLElement,
   read: () => string,
-  write: (doc: string) => void,
+  /** Given the text as it was opened as well, to tell the edits from it. */
+  write: (doc: string, opened: string) => void,
 ) {
   const overlay = document.createElement("div");
   overlay.className = "sp-m-text";
@@ -121,11 +122,13 @@ export function createTextView(
   parent.append(overlay);
 
   let releaseTrap: (() => void) | null = null;
+  let opened = "";
 
   function close(): void {
     // Written on the way out rather than on every keystroke: a half-typed
     // line is not a document anyone wants synced to their other devices.
-    write(area.value);
+    // Unchanged, there is nothing to write -- and the list may have moved on.
+    if (area.value !== opened) write(area.value, opened);
     overlay.hidden = true;
     releaseTrap?.();
     releaseTrap = null;
@@ -142,6 +145,8 @@ export function createTextView(
 
     open(): void {
       area.value = read();
+      // As the field holds it, which has its own idea of line breaks.
+      opened = area.value;
       overlay.hidden = false;
       releaseTrap = trapFocus(overlay);
       area.focus();

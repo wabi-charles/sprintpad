@@ -9,7 +9,7 @@ import {
 } from "@codemirror/view";
 import { anchoredLines, focusAnchorsField } from "./focusField";
 import { parseLine } from "./grammar";
-import { findLinks } from "./links";
+import { drawnLinks } from "./linkAtoms";
 import { pendingTaskField, pendingTaskLine } from "./pendingTask";
 
 /**
@@ -165,11 +165,12 @@ function build(view: EditorView): DecorationSet {
       }
 
       // After the marker, whose decorations start at or before these do.
-      for (const link of findLinks(line.text)) {
-        const from = line.from + link.from;
-        if (from < line.from + parsed.markerTo) continue;
-        const to = line.from + link.to;
-        builder.add(from, to, Decoration.replace({ widget: new LinkWidget(link.href, link.label) }));
+      for (const link of drawnLinks(line.text)) {
+        builder.add(
+          line.from + link.from,
+          line.from + link.to,
+          Decoration.replace({ widget: new LinkWidget(link.href, link.label) }),
+        );
       }
 
       pos = line.to + 1;

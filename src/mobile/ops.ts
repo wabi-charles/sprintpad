@@ -48,11 +48,23 @@ export function backspaceAt(doc: string, position: number): Applied {
   return apply(doc, position, backspaceAtLineHead);
 }
 
-/** Replace a row's visible text, leaving its indent and marker alone. */
-export function setTextAt(doc: string, row: Row, text: string): Applied {
-  const parsed = parseLine(row.raw);
-  const head = row.raw.slice(0, parsed.markerTo === -1 ? row.raw.length : parsed.markerTo);
-  const raw = parsed.kind === "blank" ? text : head + text;
+/** The part of a line that is not shown: its indentation and any marker. */
+export function headOf(raw: string): string {
+  const parsed = parseLine(raw);
+  return parsed.kind === "blank" ? raw : raw.slice(0, parsed.markerTo);
+}
+
+/**
+ * Replace a row's visible text, leaving its indent and marker alone.
+ *
+ * `head` is what was hidden when the row was opened for typing. A field shows
+ * the text after that point for as long as it is open, so that is what has to
+ * go back in front of it. Working it out afresh for each letter went wrong as
+ * soon as `# ` was typed: the row had become a header, whose `# ` counts as
+ * hidden, and it was put in front of the one still in the field.
+ */
+export function setTextAt(doc: string, row: Row, text: string, head = headOf(row.raw)): Applied {
+  const raw = head + text;
 
   const before = doc.slice(0, row.from);
   const after = doc.slice(row.to);

@@ -82,6 +82,7 @@ export function startDesktop(): void {
           text: parseLine(line.text).text.trim(),
           completed: parseLine(line.text).completed,
         })),
+      isRewriting: () => editor.isRewriting(),
       candidates: () =>
         focusTargetsIn(editor.view.state).map((target) => ({
           from: target.from,
@@ -370,13 +371,24 @@ export function startDesktop(): void {
     }
   });
 
-  // Clicking anywhere in the empty space below the document should put the
-  // cursor back in it -- the workpad is the interface.
-  workpad.addEventListener("mousedown", (event) => {
-    if (event.target === workpad) {
-      event.preventDefault();
-      editor.focus();
+  /*
+   * Clicks around the document put the cursor back in it -- the workpad is
+   * the interface. Below the document that is all they do. Beside a row, in
+   * the margins either side of the column, they put the caret on that row:
+   * left to the browser, a click there selects whatever text is nearest, and
+   * a double-click selects the line break, so the selection ends on the row
+   * below.
+   */
+  app.addEventListener("mousedown", (event) => {
+    if (event.target !== workpad && event.target !== app) return;
+    event.preventDefault();
+    const content = editor.view.contentDOM.getBoundingClientRect();
+    if (event.target === app && event.clientY >= content.top && event.clientY < content.bottom) {
+      const x = Math.min(Math.max(event.clientX, content.left), content.right - 1);
+      const pos = editor.view.posAtCoords({ x, y: event.clientY });
+      if (pos !== null) editor.view.dispatch({ selection: { anchor: pos }, userEvent: "select.pointer" });
     }
+    editor.focus();
   });
 
   core.start();

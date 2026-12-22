@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapPositions, survivingLines } from "./lines";
+import { changedSpans, mapPositions, survivingLines } from "./lines";
 
 const DOC = ["# TODAY", "Your first task", "Tap a task to rename it", "", "# BACKLOG", "Later"].join("\n");
 
@@ -98,5 +98,91 @@ describe("the lines that survive", () => {
   it("handles empty sides", () => {
     expect(survivingLines([], ["a"]).size).toBe(0);
     expect(survivingLines(["a"], []).size).toBe(0);
+  });
+});
+
+describe("the spans that changed", () => {
+  /** Applied back to front, since every position is in the original document. */
+  const apply = (before: string, spans: ReturnType<typeof changedSpans>): string =>
+    [...spans]
+      .reverse()
+      .reduce((doc, span) => doc.slice(0, span.from) + span.insert + doc.slice(span.to), before);
+
+  it("is nothing when nothing changed", () => {
+    expect(changedSpans(DOC, DOC)).toEqual([]);
+  });
+
+  it("hangs a task added above off the end of the line before it", () => {
+    const after = DOC.replace("Your first task", "Your first task\nAdded on the phone");
+    const spans = changedSpans(DOC, after);
+    const end = startOf(DOC, "Your first task") + "Your first task".length;
+    expect(spans).toEqual([{ from: end, to: end, insert: "\nAdded on the phone", assoc: -1 }]);
+    expect(apply(DOC, spans)).toBe(after);
+  });
+
+  it("does not split the line a new task happens to share a prefix with", () => {
+    const before = "# TODAY\nPress on\nLater";
+    const after = "# TODAY\nPressing matters\nPress on\nLater";
+    // Whole line, between "# TODAY" and "Press on" -- not "ing matters\nPress" inside it.
+    expect(changedSpans(before, after)).toEqual([
+      { from: "# TODAY".length, to: "# TODAY".length, insert: "\nPressing matters", assoc: -1 },
+    ]);
+  });
+
+  it("pushes the first line down when a task is added at the very top", () => {
+    expect(changedSpans(DOC, `New first\n${DOC}`)).toEqual([
+      { from: 0, to: 0, insert: "New first\n", assoc: 1 },
+    ]);
+  });
+
+  it("takes a removed line's break with it", () => {
+    const gone = changedSpans(DOC, DOC.replace("\nYour first task", ""));
+    expect(gone.map((span) => span.insert)).toEqual([""]);
+    expect(apply(DOC, gone)).toBe(DOC.replace("\nYour first task", ""));
+
+    expect(changedSpans(DOC, DOC.replace("# TODAY\n", ""))).toEqual([
+      { from: 0, to: "# TODAY\n".length, insert: "", assoc: -1 },
+    ]);
+  });
+
+  it("narrows an edit inside one line to the characters that changed", () => {
+    const [span] = changedSpans(DOC, DOC.replace("Tap a task", "Tap a big task"));
+    expect(span!.insert).toBe("big ");
+    expect(span!.to - span!.from).toBe(0);
+  });
+
+  it("keeps two edits far apart as two, leaving the lines between them alone", () => {
+    const after = DOC.replace("Your first task", "Your first task, renamed").replace("Later", "Sooner");
+    const spans = changedSpans(DOC, after);
+    expect(spans).toHaveLength(2);
+    const untouched = startOf(DOC, "Tap a task to rename it");
+    for (const span of spans) expect(span.to <= untouched || span.from > untouched + 23).toBe(true);
+    expect(apply(DOC, spans)).toBe(after);
+  });
+
+  it("does not cut a two-unit character in half", () => {
+    const [span] = changedSpans("Ship 😀", "Ship 😁");
+    expect(span!.insert).toBe("😁");
+    expect("Ship 😀".slice(span!.from, span!.to)).toBe("😀");
+  });
+
+  it("always rebuilds the document exactly", () => {
+    const pieces = ["", "a", "b", "ab", "# H", "[x] done", "😀"];
+    // Deterministic, so a failure can be replayed.
+    let seed = 7;
+    const next = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const doc = (): string =>
+      Array.from({ length: next(8) }, () => pieces[next(pieces.length)]).join("\n");
+    for (let i = 0; i < 3000; i++) {
+      const before = doc();
+      const after = doc();
+      const spans = changedSpans(before, after);
+      // In order and not overlapping, which is what CodeMirror requires.
+      for (let k = 1; k < spans.length; k++) expect(spans[k]!.from).toBeGreaterThanOrEqual(spans[k - 1]!.to);
+      expect(apply(before, spans)).toBe(after);
+    }
   });
 });

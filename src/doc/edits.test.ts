@@ -5,10 +5,12 @@ import {
   changeIndent,
   clearCompleted,
   focusTargetsIn,
+  joinNextLine,
   nextOpenTaskAfter,
   newTaskLine,
   toggleDone,
   toggleHeader,
+  unwrapMarker,
 } from "./edits";
 import { pendingTaskField, pendingTaskLine, setPendingTask } from "./pendingTask";
 
@@ -92,9 +94,31 @@ describe("newTaskLine", () => {
     expect(newTaskLine(stateOf("one\n  |"))).toBeNull();
   });
 
-  it("defers to the editor default inside a marker", () => {
-    expect(newTaskLine(stateOf("[x]| done"))).toBeNull();
-    expect(newTaskLine(stateOf("#| BACKLOG"))).toBeNull();
+  it("pushes a completed task down whole from the head of its text", () => {
+    const state = stateOf("one\n[x] |Done thing");
+    const next = state.update(newTaskLine(state)!).state;
+    expect(next.doc.toString()).toBe("one\n\n[x] Done thing");
+    // The caret stays with the text, at its head on the line below.
+    expect(next.doc.sliceString(next.selection.main.head)).toBe("Done thing");
+  });
+
+  it("pushes a header down whole from the head of its text", () => {
+    const state = stateOf("# |TODAY\nTask");
+    const next = state.update(newTaskLine(state)!).state;
+    expect(next.doc.toString()).toBe("\n# TODAY\nTask");
+    expect(next.doc.sliceString(next.selection.main.head)).toBe("TODAY\nTask");
+  });
+
+  it("pushes a nested completed task down with its indentation", () => {
+    const state = stateOf("one\n  [x] |Nested");
+    const next = state.update(newTaskLine(state)!).state;
+    expect(next.doc.toString()).toBe("one\n  \n  [x] Nested");
+    expect(next.doc.sliceString(next.selection.main.head)).toBe("Nested");
+  });
+
+  it("pushes the line down from inside or before a marker too", () => {
+    expect(apply("[x]| done", newTaskLine)).toBe("\n[x] done");
+    expect(apply("|# BACKLOG", newTaskLine)).toBe("\n# BACKLOG");
   });
 
   it("defers to the editor default when text is selected", () => {
@@ -127,6 +151,12 @@ describe("the waiting task placeholder", () => {
 });
 
 describe("toggleDone", () => {
+  it("ticks only the selected line when the selection takes its line break", () => {
+    // A triple-click or Shift+Down selection ends at the head of the next line.
+    expect(apply("# TODAY\n|Highrise\n|MGA", toggleDone)).toBe("# TODAY\n[x] Highrise\nMGA");
+    expect(apply("|one\ntwo\n|three", toggleDone)).toBe("[x] one\n[x] two\nthree");
+  });
+
   it("adds and removes the completed marker", () => {
     expect(apply("one|", toggleDone)).toBe("[x] one");
     expect(apply("[x] one|", toggleDone)).toBe("one");
@@ -206,6 +236,11 @@ describe("changeIndent", () => {
 });
 
 describe("focusTargetsIn", () => {
+  it("leaves out a line the selection only touches at its very start", () => {
+    expect(focusTargetsIn(stateOf("# TODAY\n|Highrise\n|MGA")).map((t) => t.text)).toEqual(["Highrise"]);
+    expect(focusTargetsIn(stateOf("# TODAY\n|Highrise\nM|GA")).map((t) => t.text)).toEqual(["Highrise", "MGA"]);
+  });
+
   it("returns the task under the cursor", () => {
     expect(focusTargetsIn(stateOf("# TODAY\nClaude data se|tup"))).toMatchObject([
       { text: "Claude data setup" },
@@ -321,6 +356,52 @@ describe("clearCompleted", () => {
 
   it("does nothing when nothing is complete", () => {
     expect(clearCompleted(stateOf("one|"))).toBeNull();
+  });
+});
+
+describe("unwrapMarker", () => {
+  it("removes the marker from the head of the text, as Backspace does", () => {
+    expect(apply("one\n[x] |Done thing", unwrapMarker)).toBe("one\nDone thing");
+    expect(apply("# |TODAY", unwrapMarker)).toBe("TODAY");
+    expect(apply("  [x] |Nested", unwrapMarker)).toBe("  Nested");
+  });
+
+  it("leaves word and line deletes alone everywhere else", () => {
+    expect(unwrapMarker(stateOf("[x] Done |thing"))).toBeNull();
+    expect(unwrapMarker(stateOf("|Bare task"))).toBeNull();
+    expect(unwrapMarker(stateOf("    |Nested bare task"))).toBeNull();
+    expect(unwrapMarker(stateOf("[x] |Done| thing"))).toBeNull();
+  });
+});
+
+describe("joinNextLine", () => {
+  it("takes the next line's hidden marker with the line break", () => {
+    expect(apply("One|\n[x] Done", joinNextLine)).toBe("OneDone");
+    expect(apply("Task|\n# TODAY", joinNextLine)).toBe("TaskTODAY");
+  });
+
+  it("takes the next line's indentation too", () => {
+    expect(apply("One|\n  [x] Nested", joinNextLine)).toBe("OneNested");
+    expect(apply("One|\n  Nested", joinNextLine)).toBe("OneNested");
+  });
+
+  it("removes a blank line without touching the marker below it", () => {
+    expect(apply("One\n|\n# TODAY", joinNextLine)).toBe("One\n# TODAY");
+    expect(apply("One\n|\n[x] Done", joinNextLine)).toBe("One\n[x] Done");
+    expect(apply("One\n  |\n  [x] Nested", joinNextLine)).toBe("One\n  [x] Nested");
+  });
+
+  it("leaves the caret where it was", () => {
+    const state = stateOf("One|\n[x] Done");
+    expect(state.update(joinNextLine(state)!).state.selection.main.head).toBe(3);
+  });
+
+  it("defers to the editor default when there is nothing hidden to take", () => {
+    expect(joinNextLine(stateOf("One|\nTwo"))).toBeNull();
+    expect(joinNextLine(stateOf("One|\n\n[x] Done"))).toBeNull();
+    expect(joinNextLine(stateOf("On|e\n[x] Done"))).toBeNull();
+    expect(joinNextLine(stateOf("[x] Last|"))).toBeNull();
+    expect(joinNextLine(stateOf("|One|\n[x] Done"))).toBeNull();
   });
 });
 

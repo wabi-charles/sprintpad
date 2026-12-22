@@ -3,7 +3,7 @@
  * arbitrating every time they are both used in one afternoon.
  */
 import { describe, expect, it } from "vitest";
-import { mergeDocs } from "./merge";
+import { mergeDocs, mergeKeepingBoth } from "./merge";
 
 const BASE = ["# TODAY", "Ship the thing", "Call the bank", "", "# BACKLOG", "Read the paper"].join(
   "\n",
@@ -156,5 +156,52 @@ describe("the awkward shapes", () => {
     expect(merged).toContain("c");
     expect(merged).toContain("d");
     expect(merged.startsWith("a\nb\na\nb")).toBe(true);
+  });
+});
+
+describe("merging with nobody to ask", () => {
+  const without = (line: string) => BASE.split("\n").filter((l) => l !== line).join("\n");
+
+  it("is the ordinary merge when nothing collides", () => {
+    const mine = BASE.replace("Call the bank", "[x] Call the bank");
+    const theirs = `${BASE}\nBuy milk`;
+    expect(mergeKeepingBoth(BASE, mine, theirs)).toBe(clean(BASE, mine, theirs));
+  });
+
+  it("takes the side that changed, whichever it is", () => {
+    const changed = `${BASE}\nBuy milk`;
+    expect(mergeKeepingBoth(BASE, BASE, changed)).toBe(changed);
+    expect(mergeKeepingBoth(BASE, changed, BASE)).toBe(changed);
+    expect(mergeKeepingBoth(BASE, changed, changed)).toBe(changed);
+  });
+
+  it("keeps both versions of a line both sides rewrote, and everything around it", () => {
+    const mine = BASE.replace("Call the bank", "Call the bank before noon");
+    const theirs = `${BASE.replace("Call the bank", "[x] Call the bank")}\nBuy milk`;
+    expect(mergeKeepingBoth(BASE, mine, theirs)).toBe(
+      BASE.replace("Call the bank", "Call the bank before noon\n[x] Call the bank") + "\nBuy milk",
+    );
+  });
+
+  it("keeps a line one side edited and the other deleted", () => {
+    const edited = BASE.replace("Call the bank", "[x] Call the bank");
+    expect(mergeKeepingBoth(BASE, edited, without("Call the bank"))).toBe(edited);
+    expect(mergeKeepingBoth(BASE, without("Call the bank"), edited)).toBe(edited);
+  });
+
+  it("does not bring back the old text of a line only one side left alone", () => {
+    const mine = BASE.replace("Ship the thing\nCall the bank", "Ship it\nCall them");
+    const theirs = BASE.replace("Call the bank", "[x] Call the bank");
+    const merged = mergeKeepingBoth(BASE, mine, theirs).split("\n");
+    expect(merged).toContain("Ship it");
+    expect(merged).toContain("Call them");
+    expect(merged).toContain("[x] Call the bank");
+    expect(merged).not.toContain("Ship the thing");
+    expect(merged).not.toContain("Call the bank");
+  });
+
+  it("carries on merging after a collision", () => {
+    const base = "a\nb\nc\nd\ne";
+    expect(mergeKeepingBoth(base, "A\nb\nc\nD\ne", "1\nb\nC\nd\ne\nf")).toBe("A\n1\nb\nC\nD\ne\nf");
   });
 });

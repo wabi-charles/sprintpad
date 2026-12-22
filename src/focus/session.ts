@@ -121,10 +121,18 @@ export function beginBreak(
   };
 }
 
-/** Focus seconds across the whole session, excluding any break. */
+/**
+ * Focus seconds across the whole session, excluding any break.
+ *
+ * A countdown never counts for more than its length. It ends when it runs out,
+ * but a sleeping laptop only notices on waking, and a night with the lid shut
+ * was reported as eight hours of focus on a fifty-minute timer.
+ */
 export function totalFocusedSec(session: FocusSession, now: number): number {
-  const live = isFocusPhase(session.phase) ? elapsedSec(session.timer, now) : 0;
-  return session.bankedSec + live;
+  if (!isFocusPhase(session.phase)) return session.bankedSec;
+  const { timer } = session;
+  const elapsed = elapsedSec(timer, now);
+  return session.bankedSec + (timer.mode === "countdown" ? Math.min(elapsed, timer.durationSec) : elapsed);
 }
 
 /** Restores a persisted session, tolerating an older shape without bankedSec. */

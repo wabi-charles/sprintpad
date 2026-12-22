@@ -26,7 +26,11 @@ function touchedLines(state: EditorState): Line[] {
   const lines: Line[] = [];
   for (const range of state.selection.ranges) {
     const first = state.doc.lineAt(range.from).number;
-    const last = state.doc.lineAt(range.to).number;
+    // A selection that ends at the very start of a line does not reach into
+    // it. A whole-line selection always ends there, because it takes the line
+    // break with it, and ⌘D on it must not tick the next task as well.
+    const endsAtLineStart = range.to > range.from && state.doc.lineAt(range.to).from === range.to;
+    const last = state.doc.lineAt(endsAtLineStart ? range.to - 1 : range.to).number;
     for (let n = first; n <= last; n++) {
       if (seen.has(n)) continue;
       seen.add(n);
@@ -73,7 +77,18 @@ export function newTaskLine(state: EditorState): TransactionSpec | null {
   }
 
   const offset = range.head - line.from;
-  // Inside or before the marker, Enter should just push the line down.
+  // At the head of the text on a line with a hidden marker, push the whole
+  // line down, marker and all, the way Enter does at the head of a bare task.
+  // Splitting at the caret would leave the marker behind on an empty line --
+  // a ticked box with nothing in it -- and drop the text below as open.
+  if (parsed.markerTo > parsed.markerFrom && offset >= parsed.markerFrom && offset <= parsed.markerTo) {
+    const insert = `\n${indentTextFor(parsed.indent)}`;
+    return {
+      changes: { from: line.from + parsed.markerFrom, insert },
+      selection: { anchor: line.from + parsed.markerTo + insert.length },
+    };
+  }
+  // Inside the indentation, Enter just pushes the line down.
   if (offset <= parsed.markerTo && parsed.markerTo > 0) return null;
   if (offset < parsed.indentText.length) return null;
 
@@ -97,21 +112,15 @@ export function newTaskLine(state: EditorState): TransactionSpec | null {
  * in, so one press removes a whole level.
  */
 export function backspaceAtLineHead(state: EditorState): TransactionSpec | null {
+  const unwrapped = unwrapMarker(state);
+  if (unwrapped) return unwrapped;
+
   const range = state.selection.main;
   if (state.selection.ranges.length > 1 || !range.empty) return null;
 
   const line = state.doc.lineAt(range.head);
   const parsed = parseLine(line.text);
   const offset = range.head - line.from;
-
-  // On an unindented line the marker is invisible, so the caret slots before
-  // and after it sit at the same place on screen -- a click at the head of the
-  // text can land on either. Both have to unwrap, or backspace would sometimes
-  // silently join lines instead.
-  const atMarkerHead = parsed.markerFrom === 0 ? offset >= 0 : offset > parsed.markerFrom;
-  if (parsed.markerTo > parsed.markerFrom && atMarkerHead && offset <= parsed.markerTo) {
-    return { changes: { from: line.from + parsed.markerFrom, to: line.from + parsed.markerTo } };
-  }
 
   if (offset > 0 && offset <= parsed.indentText.length) {
     const insert = indentTextFor(parsed.indent - 1);
@@ -123,6 +132,51 @@ export function backspaceAtLineHead(state: EditorState): TransactionSpec | null 
   }
 
   return null;
+}
+
+/**
+ * Removes the hidden marker when the caret is at the head of the text, which
+ * is what Backspace does there. `⌥⌫` and `⌘⌫` do the same rather than eating
+ * part of the marker and leaving a stray `[x` as literal text.
+ */
+export function unwrapMarker(state: EditorState): TransactionSpec | null {
+  const range = state.selection.main;
+  if (state.selection.ranges.length > 1 || !range.empty) return null;
+
+  const line = state.doc.lineAt(range.head);
+  const parsed = parseLine(line.text);
+  const offset = range.head - line.from;
+
+  // On an unindented line the marker is invisible, so the caret slots before
+  // and after it sit at the same place on screen. Both have to unwrap, or
+  // backspace would sometimes silently join lines instead.
+  const atMarkerHead = parsed.markerFrom === 0 ? offset >= 0 : offset > parsed.markerFrom;
+  if (parsed.markerTo > parsed.markerFrom && atMarkerHead && offset <= parsed.markerTo) {
+    return { changes: { from: line.from + parsed.markerFrom, to: line.from + parsed.markerTo } };
+  }
+  return null;
+}
+
+/**
+ * Forward Delete at the end of a line joins the next line's text onto it.
+ * The next line's indentation and hidden marker go with the line break --
+ * otherwise they would arrive mid-line as literal `[x] ` or `# `.
+ */
+export function joinNextLine(state: EditorState): TransactionSpec | null {
+  const range = state.selection.main;
+  if (state.selection.ranges.length > 1 || !range.empty) return null;
+
+  const line = state.doc.lineAt(range.head);
+  if (range.head !== line.to || line.number === state.doc.lines) return null;
+
+  const next = state.doc.line(line.number + 1);
+  const parsed = parseLine(next.text);
+  if (parsed.kind === "blank") return null;
+  // On a blank line there is no text to join onto: the blank line goes, and
+  // the line below moves up as it is, still a header or still ticked.
+  if (line.text.trim() === "") return { changes: { from: line.from, to: next.from } };
+  if (parsed.markerTo === 0) return null;
+  return { changes: { from: line.to, to: next.from + parsed.markerTo } };
 }
 
 /**

@@ -1,10 +1,11 @@
 import { shortenLinksIn } from "../doc/links";
-import { dropsContent, recordSnapshot, type Snapshot } from "../data/snapshots";
+import { dropsContent, recordSnapshot, type RecordOptions, type Snapshot } from "../data/snapshots";
 import { browserStorage, createStore, debounce, type Settings } from "../data/storage";
 import { createChime } from "../focus/chime";
 import { createSessionController, type FocusedTask } from "../focus/lifecycle";
 import { createMusic } from "../focus/music";
 import { createNotifier } from "../focus/notifications";
+import { mergeKeepingBoth } from "../sync/merge";
 import { createPadSync, type SyncStatus } from "../sync/pad";
 import { rememberPlace } from "../sync/lastPlace";
 import { padIdFromPath } from "../sync/padId";
@@ -48,6 +49,8 @@ export interface DocSurface {
   focus(): void;
   /** The focused tasks as they stand now, found by anchor and then by title. */
   locate(tasks: readonly string[]): FocusedTask[];
+  /** Whether a focused task is empty only because it is being retyped. */
+  isRewriting(): boolean;
   /** What a new session would run on, given where the user is. */
   candidates(): FocusedTask[];
   anchorTo(positions: readonly number[]): void;
@@ -96,31 +99,92 @@ export function createCore(
   const music = createMusic(() => settings.musicVolume);
 
   const initialDoc = store.loadDoc() ?? options?.starterDoc ?? STARTER_DOC;
-  /** The last text written to storage; the candidate for the next snapshot. */
+  /**
+   * The last text this tab and storage agreed on: the candidate for the next
+   * snapshot, and the common ancestor when another tab has written since.
+   */
   let savedDoc = initialDoc;
 
   const tickListeners = new Set<() => void>();
   const statusListeners = new Set<(status: SyncStatus) => void>();
 
+  /** The version history as it stands, another tab's additions included. */
+  function currentSnapshots(): Snapshot[] {
+    const stored = store.loadSnapshots();
+    // Ours is the newer one when storage is full or unavailable, and then it
+    // is all there is.
+    const newest = (list: readonly Snapshot[]): number => list[list.length - 1]?.at ?? 0;
+    if (newest(stored) >= newest(snapshots)) snapshots = stored;
+    return snapshots;
+  }
+
+  function keepVersion(doc: string, options?: RecordOptions): void {
+    const held = currentSnapshots();
+    const next = recordSnapshot(held, doc, Date.now(), options);
+    if (next === held) return;
+    snapshots = next;
+    store.saveSnapshots(next);
+  }
+
+  /**
+   * Take in what another tab on this list has written since we last looked.
+   *
+   * Every tab holds the whole document and saves the whole document, so one
+   * that had not noticed the other's edits wrote them out of existence with
+   * its next keystroke. Now each tab takes them in as they are saved, and
+   * looks once more before every save of its own, for a tab that was asleep
+   * when they were made.
+   *
+   * The other tab has kept a version of what it replaced, so none is kept here.
+   */
+  function catchUp(): void {
+    const stored = store.loadDoc();
+    if (stored === null || stored === savedDoc) return;
+
+    const mine = surface.getDoc();
+    const merged = mergeKeepingBoth(savedDoc, mine, stored);
+    savedDoc = stored;
+    if (merged !== mine) surface.setDoc(merged, { keepCursor: true });
+    // Nothing of our own to add: the other tab has saved this already, and
+    // sending it to the pad is that tab's business too.
+    if (merged === stored) {
+      saveState.cancel();
+      saveSessionPlace();
+    }
+  }
+
   // The focus anchor moves with every edit, so it is saved alongside the
   // document -- otherwise a reload would resume focus on a stale line.
-  const saveState = debounce((doc: string) => {
-    // Snapshot what is being replaced, not what replaces it: after a
-    // destructive edit, the state worth having back is the one before it.
-    const next = recordSnapshot(snapshots, savedDoc, Date.now());
-    if (next !== snapshots) {
-      snapshots = next;
-      store.saveSnapshots(snapshots);
+  const saveState = debounce(() => {
+    catchUp();
+    const doc = surface.getDoc();
+    if (doc !== savedDoc) {
+      // Snapshot what is being replaced, not what replaces it: after a
+      // destructive edit, the state worth having back is the one before it.
+      keepVersion(savedDoc);
+      store.saveDoc(doc);
+      // Read back rather than assumed. A write can fail, and taking the older
+      // text still in storage for another tab's edit would undo this one.
+      savedDoc = store.loadDoc() ?? doc;
     }
-    savedDoc = doc;
-    store.saveDoc(doc);
+    saveSessionPlace();
     if (sync.isUnlocked) pushToPad();
   }, 300);
 
+  /**
+   * Only while storage still holds this very session. Another tab may have
+   * ended it or begun another, and that is not for this one to undo.
+   */
+  function saveSessionPlace(): void {
+    const { session } = sessions;
+    if (session === null || store.loadSession()?.id !== session.id) return;
+    store.saveSession({ ...session, anchors: surface.anchors() });
+  }
+
   const surface = makeSurface({
     initialDoc,
-    onDocChange: (doc) => {
-      saveState(doc);
+    onDocChange: () => {
+      saveState();
       sessions.noteDocChange();
     },
   });
@@ -137,23 +201,20 @@ export function createCore(
     // A restore the user asked for always keeps what it replaces. `spaced`
     // gives the ordinary three-minute spacing instead, for changes that merely
     // arrive -- see applyRemote below.
-    const next = recordSnapshot(
-      snapshots,
-      surface.getDoc(),
-      Date.now(),
-      options?.spaced ? {} : { minGapMs: 0 },
-    );
-    if (next !== snapshots) {
-      snapshots = next;
-      store.saveSnapshots(snapshots);
-    }
+    keepVersion(surface.getDoc(), options?.spaced ? {} : { minGapMs: 0 });
     surface.setDoc(doc, options);
   }
 
   const sync = createPadSync({
     padId,
     store,
-    getDoc: () => surface.getDoc(),
+    // Stored before it is synced, and with other tabs' edits in it: they read
+    // what was last synced from storage, and must find the document there too.
+    getDoc: () => {
+      saveState.flush();
+      catchUp();
+      return surface.getDoc();
+    },
     /*
      * Arriving from another device is an edit like any other, and the text it
      * replaces becomes a version of its own -- but not unconditionally. The
@@ -163,8 +224,10 @@ export function createCore(
      * typing; one that removes a task, which someone may well want to undo,
      * is always kept.
      */
-    applyRemote: (doc) =>
-      restoreVersion(doc, { keepCursor: true, spaced: !dropsContent(surface.getDoc(), doc) }),
+    applyRemote: (doc) => {
+      restoreVersion(doc, { keepCursor: true, spaced: !dropsContent(surface.getDoc(), doc) });
+      saveState.flush();
+    },
     onStatus: (status) => {
       // A pad unlocked just now is where the user is, and where a fresh
       // entry should bring them back to.
@@ -181,6 +244,7 @@ export function createCore(
     now: () => Date.now(),
     settings: () => settings,
     locate: (tasks) => surface.locate(tasks),
+    isRewriting: () => surface.isRewriting(),
     candidates: () => surface.candidates(),
     anchorTo: (positions) => surface.anchorTo(positions),
     clearAnchor: () => {
@@ -250,7 +314,7 @@ export function createCore(
     restoreVersion,
 
     settings: () => settings,
-    snapshots: () => snapshots,
+    snapshots: currentSnapshots,
 
     updateSettings(patch: Partial<Settings>): void {
       settings = { ...settings, ...patch };
@@ -307,8 +371,19 @@ export function createCore(
           flushNow();
           return;
         }
+        catchUp();
         tick();
         if (sync.isUnlocked) void sync.sync();
+      });
+
+      // Another tab on this list has saved. Browsers tell every tab but the
+      // one that wrote -- unless it was frozen, or restored from the back
+      // button, which is what the looks on return and before saving are for.
+      window.addEventListener("storage", (event) => {
+        if (event.key === store.docKey) catchUp();
+      });
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) catchUp();
       });
 
       /*

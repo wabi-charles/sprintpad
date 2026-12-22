@@ -54,9 +54,26 @@ describe("pause and resume", () => {
 
 describe("expiry", () => {
   it("moves to expired once the timer is up and stops the clock", () => {
-    const expired = expireIfDue(start(60), sec(75));
+    const expired = expireIfDue(start(60), sec(60));
     expect(expired.phase).toBe("expired");
-    expect(totalFocusedSec(expired, sec(600))).toBe(75);
+    expect(totalFocusedSec(expired, sec(600))).toBe(60);
+  });
+
+  it("counts only the timer's length when the laptop slept through the end", () => {
+    const asleep = start(3000);
+    const morning = sec(8 * 3600);
+    // Before the first tick after waking as well as after it.
+    expect(totalFocusedSec(asleep, morning)).toBe(3000);
+    const expired = expireIfDue(asleep, morning);
+    expect(expired.phase).toBe("expired");
+    expect(totalFocusedSec(expired, morning)).toBe(3000);
+    expect(keepWorking(expired, "countdown", 3000, morning).bankedSec).toBe(3000);
+    expect(beginBreak(expired, 600, morning).bankedSec).toBe(3000);
+  });
+
+  it("does not cap a session that counts up, which has no length", () => {
+    const open = beginSession({ tasks: ["t"], anchors: [1], mode: "countup", durationSec: 0, now: T0 });
+    expect(totalFocusedSec(open, sec(4000))).toBe(4000);
   });
 
   it("does nothing before the timer is up", () => {

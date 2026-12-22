@@ -1,11 +1,12 @@
 import { shortenLinksIn } from "../doc/links";
 import { mapPositions } from "../doc/lines";
 import { renderLinkedText } from "../ui/linkedText";
-import { rowsFor, sectionsFor, openCount, type Row } from "./rows";
+import { rowStart, rowsFor, sectionsFor, openCount, type Row } from "./rows";
 import {
   backspaceAt,
   blockAt,
   deleteRowAt,
+  headOf,
   moveBlockTo,
   newTaskAt,
   setTextAt,
@@ -80,6 +81,8 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
 
   /** The line being edited, by character offset, or null when nothing is. */
   let editingFrom: number | null = null;
+  /** What that line hides ahead of the text in the field; see setTextAt. */
+  let editingHead = "";
   /** Where in the text the caret should land when editing opens. */
   let caretOffset: number | null = null;
   /** True while the list is being rebuilt, when blur means nothing. */
@@ -105,8 +108,15 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
     const row = rowAtFrom(editingFrom);
     if (!row) return;
     const text = (field.textContent ?? "").replace(/\n/g, " ").trim();
-    if (text === row.text) return;
-    hooks.change(setTextAt(hooks.doc(), row, text));
+    if (editingHead + text === row.raw) return;
+    hooks.change(setTextAt(hooks.doc(), row, text, editingHead));
+  }
+
+  /** Make an edit and carry on typing in the row it left the caret in. */
+  function changeAndEdit(applied: Applied): void {
+    editingFrom = rowStart(applied.doc, applied.caret);
+    caretOffset = 0;
+    hooks.change(applied);
   }
 
   function stopEditing(): void {
@@ -131,11 +141,12 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
       commitEditing();
       const current = rowAtFrom(row.from);
       if (!current) return;
-      // Enter from the end of the line: a new task below, keyboard still up.
-      const applied = newTaskAt(hooks.doc(), current.to);
-      editingFrom = applied.caret;
-      caretOffset = 0;
-      hooks.change(applied);
+      // Enter on an empty nested row steps back out, as it does at a desk.
+      // Otherwise it is a new task below, keyboard still up.
+      const stepOut = current.kind === "blank" && current.depth > 0;
+      changeAndEdit(
+        stepOut ? backspaceAt(hooks.doc(), current.to) : newTaskAt(hooks.doc(), current.to),
+      );
       return;
     }
 
@@ -162,13 +173,9 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
       hooks.change(applied);
       return;
     }
-    const applied = backspaceAt(
-      hooks.doc(),
-      current.from + current.raw.length - current.text.length,
+    changeAndEdit(
+      backspaceAt(hooks.doc(), current.from + current.raw.length - current.text.length),
     );
-    editingFrom = applied.caret;
-    caretOffset = 0;
-    hooks.change(applied);
   }
 
   // ------------------------------------------------------------- gestures ---
@@ -450,6 +457,7 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
       // Editing shows the line as it really is. A shortened link is a picture
       // of the text, and you cannot type into a picture.
       text.textContent = row.text;
+      editingHead = headOf(row.raw);
       // Plain text only: a pasted line arrives as words, not as somebody
       // else's bold and links. Older engines reject the value outright.
       try {
@@ -475,7 +483,8 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
         const current = editingFrom === null ? null : rowAtFrom(editingFrom);
         if (!current) return;
         const typed = (text.textContent ?? "").replace(/\n/g, " ");
-        if (typed !== current.text) hooks.typed(setTextAt(hooks.doc(), current, typed));
+        if (editingHead + typed === current.raw) return;
+        hooks.typed(setTextAt(hooks.doc(), current, typed, editingHead));
       });
       text.addEventListener("blur", () => {
         // Redrawing the list removes this node, which blurs it. That is our
@@ -575,6 +584,13 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
     }
 
     rendering = false;
+    // A row can stop being one while it is typed into: `# ` makes it a section
+    // title, which has no field. With nothing left to type in, editing is over,
+    // or the add button would stay away waiting for it to finish.
+    if (editingFrom !== null && !root.querySelector(".sp-m-row__text[contenteditable]")) {
+      editingFrom = null;
+      caretOffset = null;
+    }
     // The lifted rows were just rebuilt, so their lean has to be put back.
     if (gesture?.kind === "drag") paintDrag();
     placeCaret();
@@ -609,6 +625,11 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
       return editingFrom !== null;
     },
 
+    /** Where the row being typed into starts, or null. */
+    get editing(): number | null {
+      return editingFrom;
+    },
+
     stopEditing,
 
     /**
@@ -625,16 +646,13 @@ export function createListView(parent: HTMLElement, hooks: ListHooks) {
         return;
       }
       // Rows are found by where they start, so land on the start of the line.
-      editingFrom = after.lastIndexOf("\n", moved - 1) + 1;
+      editingFrom = rowStart(after, moved);
     },
 
     /** Add a task at the end and open it for typing. */
     addTask(): void {
       const doc = hooks.doc();
-      const applied = newTaskAt(doc, doc.length);
-      editingFrom = applied.caret;
-      caretOffset = 0;
-      hooks.change(applied);
+      changeAndEdit(newTaskAt(doc, doc.length));
     },
   };
 }

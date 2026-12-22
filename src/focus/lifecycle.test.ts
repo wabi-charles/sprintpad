@@ -14,6 +14,7 @@ function harness(initial: string[] = ["Pay taxes"], settings: Partial<Settings> 
   // A stand-in document: task text, whether it is ticked, and where it is.
   let doc: FocusedTask[] = initial.map((text, i) => ({ from: i * 10, text, completed: false }));
   let anchored: number[] = [];
+  let rewriting = false;
 
   const deps = {
     now: () => now,
@@ -27,6 +28,7 @@ function harness(initial: string[] = ["Pay taxes"], settings: Partial<Settings> 
       if (byPosition.length === tasks.length) return byPosition;
       return doc.filter((line) => tasks.includes(line.text));
     },
+    isRewriting: () => rewriting,
     candidates: () => doc,
     anchorTo: vi.fn((positions: readonly number[]) => {
       anchored = [...positions];
@@ -49,6 +51,10 @@ function harness(initial: string[] = ["Pay taxes"], settings: Partial<Settings> 
     renameTask: (from: string, to: string) => {
       doc = doc.map((line) => (line.text === from ? { ...line, text: to } : line));
     },
+    /** The caret is on a focused task whose text has been cleared. */
+    setRewriting: (value: boolean) => (rewriting = value),
+    /** As after a reload: nothing is known by position any more. */
+    loseAnchors: () => (anchored = []),
     get doc() {
       return doc;
     },
@@ -199,6 +205,24 @@ describe("a session whose task disappears", () => {
     expect(h.controller.session).toBeNull();
   });
 
+  it("waits for a task that is being retyped, however long that takes", () => {
+    h.controller.startAtCursor();
+    h.renameTask("Pay taxes", "");
+    h.loseAnchors();
+    h.setRewriting(true);
+    h.controller.tick();
+    h.advance(60);
+    h.controller.tick();
+    expect(h.controller.session).not.toBeNull();
+
+    // Walking away from the empty line is what makes it gone.
+    h.setRewriting(false);
+    h.controller.tick();
+    h.advance(3);
+    h.controller.tick();
+    expect(h.controller.session).toBeNull();
+  });
+
   it("does not leave the panel naming a task that no longer exists", () => {
     h.controller.startAtCursor();
     h.removeTask("Pay taxes");
@@ -259,6 +283,40 @@ describe("what the panel shows", () => {
     up.controller.startAtCursor();
     up.advance(28);
     expect(up.controller.view()).toMatchObject({ clock: "00:28", countUp: true });
+  });
+});
+
+describe("renaming the focused task", () => {
+  it("remembers the new name, so it can still be found without its position", () => {
+    h.controller.startAtCursor();
+    h.renameTask("Pay taxes", "File taxes");
+    h.controller.noteDocChange();
+    expect(h.controller.session?.tasks).toEqual(["File taxes"]);
+
+    h.loseAnchors();
+    h.controller.tick();
+    h.advance(3);
+    h.controller.tick();
+    expect(h.controller.view()).toMatchObject({ kind: "running", task: "File taxes" });
+  });
+
+  it("keeps the old name while the task is empty or missing", () => {
+    h.controller.startAtCursor();
+    h.renameTask("Pay taxes", "");
+    h.controller.noteDocChange();
+    expect(h.controller.session?.tasks).toEqual(["Pay taxes"]);
+    h.removeTask("");
+    h.controller.noteDocChange();
+    expect(h.controller.session?.tasks).toEqual(["Pay taxes"]);
+  });
+
+  it("reports the new name when it is finished", () => {
+    h.controller.startAtCursor();
+    h.renameTask("Pay taxes", "File taxes");
+    h.controller.noteDocChange();
+    h.controller.complete();
+    h.controller.noteDocChange();
+    expect(h.controller.view()).toMatchObject({ kind: "finished", task: "File taxes" });
   });
 });
 
